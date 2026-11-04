@@ -1,10 +1,11 @@
 .env
 *.env
 !*.env.example
-data/
+/data/
 mlruns/
 mlartifacts/
-model/
-outputs/
+/model/
+/outputs/
 __pycache__/
 .venv/
+testes/
