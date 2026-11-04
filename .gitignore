@@ -1,0 +1,10 @@
+.env
+*.env
+!*.env.example
+data/
+mlruns/
+mlartifacts/
+model/
+outputs/
+__pycache__/
+.venv/
