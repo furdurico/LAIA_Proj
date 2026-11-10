@@ -3,3 +3,4 @@ pandas==2.3.3
 pyarrow==19.0.1
 PyYAML==6.0.3
 scikit-learn==1.9.1
+SQLAlchemy==2.0.57

@@ -1,0 +1,5 @@
+experiment: flight-delay
+model_name: flight-delay-classifier
+split_date: "2022-03-01"
+sample_rows: 500000
+max_iter: 100
