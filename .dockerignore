@@ -1,0 +1,10 @@
+.git/
+testes/
+.venv/
+data/
+mlruns/
+mlartifacts/
+model/
+outputs/
+__pycache__/
+*.env

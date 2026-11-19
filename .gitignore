@@ -1,8 +1,13 @@
-data/
 .venv/
-mlflow.db
-mlruns/
 __pycache__/
 .pytest_cache/
-outputs/
 .DS_Store
+.env
+*.env
+!*.env.example
+/data/
+/model/
+/outputs/
+/mlruns/
+/mlartifacts/
+mlflow.db
