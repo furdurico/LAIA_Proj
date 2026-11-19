@@ -22,7 +22,7 @@ from src.features import FlightFeatures
 
 
 def load_data(data_dir):
-    files = sorted(Path(data_dir).glob("*.parquet"))
+    files = sorted(Path(data_dir).rglob("*.parquet"))
     if not files:
         raise FileNotFoundError(f"Sem ficheiros .parquet em {data_dir}")
     cols = ALLOWED + ["CANCELLED", "DIVERTED", "ARR_DELAY"]
