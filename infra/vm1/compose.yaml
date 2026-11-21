@@ -1,7 +1,10 @@
+name: laia-vm1
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.25
     environment:
       POSTGRES_USER: mlflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
@@ -18,6 +21,8 @@ services:
       context: .
       dockerfile: mlflow.Dockerfile
     restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.5
     depends_on:
       db:
         condition: service_healthy
@@ -28,7 +33,7 @@ services:
       --serve-artifacts
       --host 0.0.0.0
       --port 5000
-      --workers 2
+      --workers 1
     ports:
       - "5000:5000"
     volumes:
