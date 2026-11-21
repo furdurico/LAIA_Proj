@@ -72,6 +72,16 @@ curl -s localhost:8000/health
 
 O `fetch_model.py` funciona e aceita `--name` (por omissão `flight-delay-classifier`), `--alias` ou `--version`, e `--out`. Escreve a versão descarregada em `model/VERSION`. Os dois últimos comandos dependem do `docker/serve.Dockerfile`, que ainda não existe.
 
+
+```bash
+uv venv .venv --python 3.11 && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+uv pip install -r requirements-dev.txt
+uvicorn app.main:app --reload        # docs em http://127.0.0.1:8000/docs
+pytest
+```
+
+> **A confirmar:** `CRS_DEP_TIME` e `CRS_ARR_TIME` estão em hhmm (ex.: 1430). A API aceita números ou strings numéricas, mas não valida o intervalo 0–2400.
+
 ### Parar
 
 ```bash
@@ -110,3 +120,5 @@ A versão do cliente `mlflow` tem de coincidir com a do servidor (2.22.0); ver D
 ├── .github/workflows/      # CI/CD (por fazer)
 └── requirements-dev.txt    # ferramentas de desenvolvimento: ruff, pytest, pytest-cov
 ```
+
+

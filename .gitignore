@@ -7,5 +7,8 @@ mlartifacts/
 /model/
 /outputs/
 __pycache__/
+*.pyc
+.pytest_cache/
 .venv/
 testes/
+.DS_Store
