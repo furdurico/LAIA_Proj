@@ -9,6 +9,7 @@ mlartifacts/
 __pycache__/
 *.pyc
 .pytest_cache/
+.coverage
 .venv/
 testes/
 .DS_Store
