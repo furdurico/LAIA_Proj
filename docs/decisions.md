@@ -48,7 +48,7 @@ Formato: contexto → decisão → porquê → alternativas rejeitadas → conse
 ## D6 — Versões fixas em tudo
 
 - **Contexto:** a reprodutibilidade é um dos critérios de avaliação.
-- **Decisão:** fixar as versões das imagens Docker (por exemplo `postgres:16-alpine` e `ghcr.io/mlflow/mlflow:v<versão>`), dos pacotes Python (`requirements.txt` e `requirements-dev.txt`), do Python (3.11) e das actions (`@v4`). A configuração do ruff fica num `ruff.toml` próprio.
+- **Decisão:** fixar as versões das imagens Docker (por exemplo `postgres:16-alpine` e `ghcr.io/mlflow/mlflow:v<versão>`), dos pacotes Python (`requirements.txt` e `requirements-dev.txt`), do Python (3.11) e das versões major das actions (checkout@v5, setup-python@v6). A configuração do ruff fica num `ruff.toml` próprio.
 - **Porquê:** o mesmo commit produz sempre o mesmo ambiente. O PL5 usava `mlflow:latest`, que pode mudar sem aviso. O `ruff.toml` separado evita conflitos com o `pyproject.toml` usado pela Pessoa B.
 - **Alternativas rejeitadas:** tags `latest`; configuração do ruff dentro do `pyproject.toml`.
 - **Consequências:** as atualizações de versão são feitas de propósito, numa PR. A versão do cliente `mlflow` tem de coincidir com a do servidor.
@@ -68,3 +68,11 @@ Formato: contexto → decisão → porquê → alternativas rejeitadas → conse
 - **Porquê:** "build once, deploy many": o que chega a produção é o que foi testado. O endpoint avaliado só muda depois de a imagem ser validada.
 - **Alternativas rejeitadas:** um só contentor (cada deploy arriscaria o endpoint registado).
 - **Consequências:** gasta mais memória na VM2 (limites definidos no compose). Na fase 2, a promoção para produção passa também por um gate de métricas e por aprovação no environment `production` do GitHub.
+
+## D9 — Firewall do MLflow na VM1: filtro na cadeia DOCKER-USER
+
+- **Contexto:** o Docker publica as portas diretamente no iptables, por cima do ufw; uma regra `ufw allow from <VM2>` não fecharia a porta 5000.
+- **Decisão:** o compose mantém `5000:5000` e uma regra na cadeia `DOCKER-USER` aceita só a VM2 (10.17.0.159) e a própria VM1; o resto é rejeitado. Do portátil, a UI vê-se por túnel SSH (`ssh -L 5000:localhost:5000`).
+- **Porquê:** a VM2 tem de chegar ao MLflow para o `fetch_model.py` no deploy; a `DOCKER-USER` é o sítio que o Docker reserva para regras próprias e não é reescrita quando o Docker reinicia.
+- **Alternativas rejeitadas:** publicar só em `127.0.0.1:5000` (obrigava a VM2 a usar túnel); confiar no ufw (não tem efeito nas portas do Docker).
+- **Consequências:** a regra é guardada com `netfilter-persistent`; se o IP da VM2 mudar, a regra tem de ser atualizada.

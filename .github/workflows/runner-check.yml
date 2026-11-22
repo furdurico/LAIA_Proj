@@ -1,0 +1,8 @@
+# Teste do runner da VM1. Apagar depois 
+name: runner-check
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: [self-hosted, vm1]
+    steps:
+      - run: hostname && docker version && curl -fsS ${{ vars.MLFLOW_TRACKING_URI }}/health
