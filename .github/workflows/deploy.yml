@@ -1,0 +1,118 @@
+# Deploy na VM2 (D3, D4, D8): corre no runner self-hosted "vm2", sem SSH.
+#   staging:    descarrega o modelo do MLflow, constrói a imagem de serving com o modelo
+#               lá dentro, publica-a no GHCR e põe-na no serve-staging (scripts/deploy.sh)
+#   production: não constrói nada; promove a imagem que passou em staging
+#
+# Pode ser lançado à mão (Actions → deploy → Run workflow) ou chamado pelo pipeline.yml.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [staging, production]
+        default: staging
+      model_version:
+        description: "versão do modelo no registry (vazio = alias staging)"
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: staging
+      model_version:
+        type: string
+        required: false
+        default: ""
+    outputs:
+      image:
+        value: ${{ jobs.deploy.outputs.image }}
+      model_version:
+        value: ${{ jobs.deploy.outputs.model_version }}
+
+permissions:
+  contents: read
+  packages: write   # publicar a imagem no GHCR com o GITHUB_TOKEN
+
+# Um deploy de cada vez por alvo; um deploy a meio nunca é cancelado
+concurrency:
+  group: deploy-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, vm2]
+    timeout-minutes: 30
+    environment: ${{ inputs.target }}
+    outputs:
+      image: ${{ steps.img.outputs.image || steps.prod.outputs.image }}
+      model_version: ${{ steps.img.outputs.model_version || steps.prod.outputs.model_version }}
+    env:
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+      # Mesma versão do servidor MLflow da VM1 (D6)
+      MLFLOW_IMAGE: ghcr.io/mlflow/mlflow:v2.22.0
+    steps:
+      - uses: actions/checkout@v5
+
+      # Num passo próprio: um rollback para uma tag já apagada localmente vai buscá-la ao GHCR
+      - name: Login no GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Descarregar o modelo e construir a imagem
+        if: inputs.target == 'staging'
+        id: img
+        env:
+          MODEL_VERSION: ${{ inputs.model_version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$MODEL_VERSION" ]; then ARGS="--version $MODEL_VERSION"; else ARGS="--alias staging"; fi
+
+          # fetch_model.py escreve o modelo em model/ e a versão em model/VERSION;
+          # a última linha do stdout é o número da versão
+          V=$(docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e MLFLOW_TRACKING_URI \
+                -v "$PWD:/w" -w /w "$MLFLOW_IMAGE" \
+                python scripts/fetch_model.py $ARGS --out model | tail -1)
+
+          # D4: tag sha-<commit>-m<versão>; o GHCR exige o dono em minúsculas
+          OWNER=${GITHUB_REPOSITORY_OWNER,,}
+          IMG=ghcr.io/$OWNER/laia-serve:sha-${GITHUB_SHA::7}-m$V
+
+          docker build -f docker/serve.Dockerfile \
+            --build-arg GIT_SHA="$GITHUB_SHA" \
+            --label model_version="$V" --label git_sha="$GITHUB_SHA" \
+            -t "$IMG" .
+          docker push "$IMG"
+
+          echo "image=$IMG" >> "$GITHUB_OUTPUT"
+          echo "model_version=$V" >> "$GITHUB_OUTPUT"
+          echo "### Imagem: \`$IMG\` (modelo v$V)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Em produção o segundo argumento vai vazio e o deploy.sh usa o staging.last_good
+      - name: Deploy com smoke test e rollback
+        run: bash scripts/deploy.sh "${{ inputs.target }}" "${{ steps.img.outputs.image }}"
+
+      - name: Imagem e versão que ficaram em produção
+        if: inputs.target == 'production'
+        id: prod
+        run: |
+          IMG=$(cat /srv/laia/state/production.last_good)
+          V=$(docker image inspect -f '{{index .Config.Labels "model_version"}}' "$IMG")
+          echo "image=$IMG" >> "$GITHUB_OUTPUT"
+          echo "model_version=$V" >> "$GITHUB_OUTPUT"
+
+      # D8 (ajuste de 20 nov): o staging só gasta RAM durante o deploy;
+      # o deploy.sh volta a ligá-lo no deploy seguinte
+      - name: Parar o staging
+        if: success() && inputs.target == 'production'
+        run: docker compose -f infra/vm2/compose.yaml stop serve-staging
+
+      # Guarda as 3 últimas imagens laia-serve; as que estão a correr não são apagadas
+      - name: Limpar imagens antigas
+        if: always()
+        run: |
+          docker images "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/laia-serve" --format '{{.Repository}}:{{.Tag}}' \
+            | tail -n +4 | xargs -r docker rmi || true
+          docker builder prune -f --filter until=168h
+          docker logout ghcr.io

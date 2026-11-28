@@ -1,0 +1,50 @@
+# Serving na VM2 (D8): dois contentores com a mesma imagem de serving.
+#   serve-staging (:8001) recebe primeiro cada imagem nova e passa o smoke test;
+#   serve-prod    (:8000) recebe depois exatamente a mesma imagem (sem novo build).
+#
+# As imagens não se escrevem aqui: o scripts/deploy.sh lê-as de /srv/laia/state/*.image
+# e passa-as nas variáveis SERVE_IMAGE_STAGING e SERVE_IMAGE_PROD.
+#
+# O nome fixo do projeto garante que o deploy, o "stop" e os comandos manuais falam
+# sempre dos mesmos contentores, seja qual for a pasta de onde o compose é chamado.
+name: laia-vm2
+
+# Healthcheck comum: só fica "healthy" quando o /health responde 200 (modelo carregado).
+# Usa python em vez de curl porque a imagem python:3.11-slim não traz curl.
+x-healthcheck: &healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+  interval: 15s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+
+services:
+  serve-prod:
+    image: ${SERVE_IMAGE_PROD:-busybox}
+    restart: unless-stopped
+    # Orçamento de 20 nov: 768 MB e 1 CPU, 1 worker do uvicorn
+    mem_limit: 768m
+    cpus: 1
+    # Endpoint avaliado pelo docente: aberto à rede do DEI
+    ports: ["8000:8000"]
+    environment:
+      DEPLOY_ENV: production
+    volumes:
+      - /srv/laia/predictions/prod:/data/predictions
+    healthcheck: *healthcheck
+
+  serve-staging:
+    image: ${SERVE_IMAGE_STAGING:-busybox}
+    # Depois de um "docker compose stop" não volta a arrancar no reboot
+    restart: unless-stopped
+    # Só ligado durante o deploy (o deploy.yml pára-o depois de promover)
+    mem_limit: 512m
+    cpus: 0.5
+    # Só a própria VM2 testa o staging; o Docker publica portas por cima do ufw,
+    # por isso a porta fica presa ao 127.0.0.1 em vez de depender da firewall
+    ports: ["127.0.0.1:8001:8000"]
+    environment:
+      DEPLOY_ENV: staging
+    volumes:
+      - /srv/laia/predictions/staging:/data/predictions
+    healthcheck: *healthcheck
