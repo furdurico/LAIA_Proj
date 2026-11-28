@@ -1,16 +1,19 @@
 """Descarrega os meses do BTS (zips pré-gerados) e grava Parquet com o schema do to_parquet.py."""
+
 import io
 import time
 import urllib.request
 import zipfile
 from pathlib import Path
+
 import pandas as pd
 import pyarrow.parquet as pq
 
-
 OUT = Path("data/parquet")
-URL = ("https://transtats.bts.gov/PREZIP/"
-       "On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{y}_{m}.zip")
+URL = (
+    "https://transtats.bts.gov/PREZIP/"
+    "On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{y}_{m}.zip"
+)
 
 RENAME = {
     "FlightDate": "FL_DATE",
@@ -27,11 +30,17 @@ RENAME = {
     "ArrDelay": "ARR_DELAY",
 }
 DTYPES = {
-    "OP_UNIQUE_CARRIER": "string", "ORIGIN": "string", "DEST": "string",
+    "OP_UNIQUE_CARRIER": "string",
+    "ORIGIN": "string",
+    "DEST": "string",
     "OP_CARRIER_FL_NUM": "int32",
-    "CRS_DEP_TIME": "int16", "CRS_ARR_TIME": "int16",
-    "CRS_ELAPSED_TIME": "float32", "DISTANCE": "float32",
-    "CANCELLED": "int8", "DIVERTED": "int8", "ARR_DELAY": "float32",
+    "CRS_DEP_TIME": "int16",
+    "CRS_ARR_TIME": "int16",
+    "CRS_ELAPSED_TIME": "float32",
+    "DISTANCE": "float32",
+    "CANCELLED": "int8",
+    "DIVERTED": "int8",
+    "ARR_DELAY": "float32",
 }
 
 
