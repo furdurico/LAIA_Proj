@@ -1,12 +1,13 @@
 # Treino disparado por push/pipeline (contrato: corre com --memory 2g na VM1).
-# Usa 20% do período de treino, estratificado por mês; a validação usa os meses todos.
+# Usa 20% de cada mês de treino e 50% de cada mês de validação (pico medido: 1,3 GB).
 experiment: flight-delay
 model_name: flight-delay-classifier
 split_date: "2023-07-01"   # treino: 2022-01 a 2023-06; validação: 2023-07 a 2023-12
 sample_frac: 0.2
+val_sample_frac: 0.5      # metade de cada mês de validação: mantém o pico abaixo de 2 GB
 seed: 42
 model:
   max_iter: 100
   learning_rate: 0.1
   min_frequency: 500       # categorias com menos voos juntam-se numa só (aeroportos pequenos)
-  class_weight: null       # "balanced" dá mais peso a moderate/severe (experiência)
+  class_weight: balanced   # sem isto o modelo quase só prevê on_time (F1 severe 0,002 vs 0,19)
