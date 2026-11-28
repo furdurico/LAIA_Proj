@@ -7,6 +7,7 @@ from mlflow.models import infer_signature
 
 from src.config import ALLOWED, INPUT_DTYPES, LABELS, delay_to_label, to_model_input
 from src.train.train import build_pipeline, stratified_sample
+from tests.conftest import make_flights
 
 PARAMS = {"max_iter": 20, "min_frequency": 1}
 
@@ -72,3 +73,17 @@ def test_stratified_sample_keeps_every_month(flights):
     assert set(Xs.FL_DATE.str[:7]) == set(X.FL_DATE.str[:7])
     assert len(Xs) == pytest.approx(0.2 * len(X), rel=0.1)
     assert (ys.index == Xs.index).all()
+
+
+def test_load_data_splits_by_date_and_samples_only_train(tmp_path):
+    from src.train.train import load_data
+
+    fl = make_flights(2000, seed=7, start="2023-05-01")  # ~maio a agosto
+    for m, part in fl.groupby(fl.FL_DATE.str[:7]):
+        part.to_parquet(tmp_path / f"{m}.parquet", index=False)
+    X_tr, y_tr, X_va, y_va, dv = load_data(tmp_path, "2023-07-01", frac=0.5, seed=1)
+    assert (X_tr.FL_DATE < "2023-07-01").all() and (X_va.FL_DATE >= "2023-07-01").all()
+    n_va = (fl.FL_DATE >= "2023-07-01").sum()
+    assert len(X_va) == n_va  # a validação não é amostrada
+    assert len(X_tr) == pytest.approx(0.5 * (len(fl) - n_va), rel=0.1)
+    assert len(y_tr) == len(X_tr) and list(X_tr.columns) == ALLOWED and len(dv) == 12

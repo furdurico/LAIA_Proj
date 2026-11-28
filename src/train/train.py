@@ -48,22 +48,44 @@ def data_version(files):
     return h.hexdigest()[:12]
 
 
-def load_data(data_dir):
-    files = sorted(Path(data_dir).rglob("*.parquet"))
-    if not files:
-        raise FileNotFoundError(f"Sem ficheiros .parquet em {data_dir}")
-    # só as colunas permitidas + as necessárias para filtrar e criar a label
-    cols = ALLOWED + ["CANCELLED", "DIVERTED", "ARR_DELAY"]
-    df = pd.concat((_read_month(f, cols) for f in files), ignore_index=True)
-    y = delay_to_label(df.ARR_DELAY)
-    return to_model_input(df), y, data_version(files)
-
-
 def stratified_sample(X, y, frac, seed):
     """Amostra `frac` de cada mês, para a amostra manter a sazonalidade dos dados."""
     month = X.FL_DATE.str.slice(0, 7)
     idx = X.groupby(month, group_keys=False).sample(frac=frac, random_state=seed).index
     return X.loc[idx], y.loc[idx]
+
+
+def load_data(data_dir, split_date, frac=None, seed=42, val_frac=None):
+    """Lê mês a mês e já devolve (X_tr, y_tr, X_va, y_va, data_version).
+
+    A amostra é tirada ao ler cada mês, por isso o pico de memória depende do tamanho da
+    amostra e não dos 24 meses completos. Treino = voos antes de `split_date`.
+    """
+    files = sorted(Path(data_dir).rglob("*.parquet"))
+    if not files:
+        raise FileNotFoundError(f"Sem ficheiros .parquet em {data_dir}")
+    # só as colunas permitidas + as necessárias para filtrar e criar a label
+    cols = ALLOWED + ["CANCELLED", "DIVERTED", "ARR_DELAY"]
+    parts = {"tr": [], "va": []}
+    for f in files:
+        d = _read_month(f, cols)
+        is_tr = d.FL_DATE < split_date
+        for key, part, fr in (("tr", d[is_tr], frac), ("va", d[~is_tr], val_frac)):
+            if fr and len(part):
+                part = part.sample(frac=fr, random_state=seed)
+            if len(part):
+                parts[key].append((to_model_input(part), delay_to_label(part.ARR_DELAY)))
+        del d
+    if not parts["tr"] or not parts["va"]:
+        raise ValueError("split_date deixa treino ou validação vazios")
+
+    def cat(key):
+        X = pd.concat([x for x, _ in parts[key]], ignore_index=True)
+        y = pd.concat([y for _, y in parts[key]], ignore_index=True)
+        return X, y
+
+    (X_tr, y_tr), (X_va, y_va) = cat("tr"), cat("va")
+    return X_tr, y_tr, X_va, y_va, data_version(files)
 
 
 def build_pipeline(params):
@@ -99,15 +121,12 @@ def main(config_path):
     git_sha = os.getenv("GIT_SHA", "local")
     trigger = os.getenv("TRIGGER", "manual")
 
-    X, y, dv = load_data(os.getenv("DATA_DIR", "data/parquet"))
-    tr = X.FL_DATE < cfg["split_date"]  # split temporal: validação = meses mais recentes
-    X_tr, y_tr, X_va, y_va = X[tr], y[tr], X[~tr], y[~tr]
-    del X, y
-    if len(X_va) == 0 or len(X_tr) == 0:
-        raise ValueError("split_date deixa treino ou validação vazios")
-    frac = cfg.get("sample_frac")  # null = usa todo o treino; a validação fica completa
-    if frac:
-        X_tr, y_tr = stratified_sample(X_tr, y_tr, frac, seed)
+    frac = cfg.get("sample_frac")  # null = usa todo o treino
+    val_frac = cfg.get("val_sample_frac")  # null = valida em todos os meses de validação
+    # split temporal: validação = meses mais recentes; amostra estratificada por mês
+    X_tr, y_tr, X_va, y_va, dv = load_data(
+        os.getenv("DATA_DIR", "data/parquet"), cfg["split_date"], frac, seed, val_frac
+    )
 
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
     mlflow.set_experiment(cfg["experiment"])
@@ -120,6 +139,7 @@ def main(config_path):
     data_params = {
         "split_date": cfg["split_date"],
         "sample_frac": frac,
+        "val_sample_frac": val_frac,
         "seed": seed,
         "n_train": len(X_tr),
         "n_val": len(X_va),
