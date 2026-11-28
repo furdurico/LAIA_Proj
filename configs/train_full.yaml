@@ -1,0 +1,12 @@
+# Modelo final com o período de treino completo. Só usar se o pico de memória
+# (docker stats) ficar abaixo do limite do contentor de treino.
+experiment: flight-delay
+model_name: flight-delay-classifier
+split_date: "2023-07-01"
+sample_frac: null          # null = usa tudo
+seed: 42
+model:
+  max_iter: 100
+  learning_rate: 0.1
+  min_frequency: 500
+  class_weight: null
