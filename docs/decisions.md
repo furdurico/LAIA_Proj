@@ -75,4 +75,12 @@ Formato: contexto → decisão → porquê → alternativas rejeitadas → conse
 - **Decisão:** o compose mantém `5000:5000` e uma regra na cadeia `DOCKER-USER` aceita só a VM2 (10.17.0.159) e a própria VM1; o resto é rejeitado. Do portátil, a UI vê-se por túnel SSH (`ssh -L 5000:localhost:5000`).
 - **Porquê:** a VM2 tem de chegar ao MLflow para o `fetch_model.py` no deploy; a `DOCKER-USER` é o sítio que o Docker reserva para regras próprias e não é reescrita quando o Docker reinicia.
 - **Alternativas rejeitadas:** publicar só em `127.0.0.1:5000` (obrigava a VM2 a usar túnel); confiar no ufw (não tem efeito nas portas do Docker).
-- **Consequências:** a regra é guardada com `netfilter-persistent`; se o IP da VM2 mudar, a regra tem de ser atualizada.
+- **Consequências:** a regra está em `infra/vm1/firewall.sh` e é reposta em cada arranque, depois do Docker, pelo `laia-firewall.service` (systemd). Não se usa o `netfilter-persistent`: o `iptables-save` guardaria também as cadeias do próprio Docker, que ficariam desatualizadas no arranque seguinte. O tráfego local da VM1 (treino com `--network host`, túnel SSH) não passa pela `DOCKER-USER` e não é afetado. Se o IP da VM2 mudar: `sudo VM2_IP=<novo> bash infra/vm1/firewall.sh` e atualizar o valor por omissão no script.
+
+## D10 — Docker e containerd no disco extra (`/data`), com swap
+
+- **Contexto:** cada VM tem dois discos de 25 GB e 4 GiB de RAM. No Docker 29, com o image store do containerd (`driver-type: io.containerd.snapshotter.v1`), as imagens e camadas ficam em `/var/lib/containerd` e não em `/var/lib/docker`.
+- **Decisão:** `"data-root": "/data/docker"` em `/etc/docker/daemon.json` **e** `root = "/data/containerd"` em `/etc/containerd/config.toml`; logs limitados a 3 ficheiros de 10 MB por contentor; `RequiresMountsFor=/data` nos serviços `docker` e `containerd`; swap de 4 GB em `/data/swapfile`; pastas do projeto em `/data/laia`, com o link `/srv/laia`.
+- **Porquê:** as imagens, os volumes e os logs não enchem o disco do sistema. Se o `/data` não montar, o Docker não arranca vazio no disco errado. A swap evita que um pico de memória faça o kernel matar o Postgres ou o MLflow.
+- **Alternativas rejeitadas:** mudar só o `data-root`, como estava no plano de 20 nov (as imagens continuavam no disco do sistema); manter tudo em `/var/lib`; não ter swap.
+- **Consequências:** na VM1 os dados foram copiados com `rsync -aHAX --numeric-ids` com o Docker parado (23 nov); na VM2 a configuração foi feita antes da primeira imagem, sem cópia (28 nov). Confirmado nas duas com `docker info`, `containerd config dump` e um reboot. A swap total é 5.5 GiB, porque as VMs já traziam 1.5 GiB em `/swap.img`. Comandos no [runbook](runbook.md#preparar-uma-vm-nova).
