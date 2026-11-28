@@ -31,6 +31,7 @@ from src.features import CAT_FEATURES, FlightFeatures
 from src.monitoring.drift import build_reference
 
 OUTPUTS = Path("outputs")
+MAX_CATEGORIES = 250
 
 
 def _read_month(f, cols):
@@ -99,6 +100,9 @@ def build_pipeline(params):
                     unknown_value=np.nan,
                     encoded_missing_value=np.nan,
                     min_frequency=params.get("min_frequency", 500),
+                    # o HGB aceita no máximo 255 categorias por feature (com os dados todos
+                    # há ~340 aeroportos de origem); as menos frequentes juntam-se numa só
+                    max_categories=MAX_CATEGORIES,
                 ),
                 list(range(n_cat)),
             )
