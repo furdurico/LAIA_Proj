@@ -4,9 +4,9 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
-
 import pandas as pd
 import pyarrow.parquet as pq
+
 
 OUT = Path("data/parquet")
 URL = ("https://transtats.bts.gov/PREZIP/"

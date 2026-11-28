@@ -1,0 +1,6 @@
+experiment: flight-delay
+model_name: flight-delay-classifier
+split_date: "2023-07-01"   # treino: 2022-01 a 2023-06; validação: 2023-07 a 2023-12
+sample_frac: 0.2
+seed: 42
+max_iter: 100

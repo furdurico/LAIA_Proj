@@ -20,13 +20,26 @@ from sklearn.preprocessing import OrdinalEncoder
 from src.config import ALLOWED, LABELS
 from src.features import FlightFeatures
 
+STR_COLS = ["OP_UNIQUE_CARRIER", "ORIGIN", "DEST", "FL_DATE"]
+
+
+def _ler_mes(f, cols):
+    d = pd.read_parquet(f, columns=cols)
+    for c in STR_COLS:
+        if c in d.columns:
+            # category -> object: continua object, mas os valores repetidos
+            # partilham a mesma string (8 bytes/linha em vez de ~60)
+            d[c] = d[c].astype("category").astype(object)
+    return d
+
 
 def load_data(data_dir):
     files = sorted(Path(data_dir).rglob("*.parquet"))
     if not files:
         raise FileNotFoundError(f"Sem ficheiros .parquet em {data_dir}")
     cols = ALLOWED + ["CANCELLED", "DIVERTED", "ARR_DELAY"]
-    df = pd.concat(pd.read_parquet(f, columns=cols) for f in files)
+    # ignore_index: evita rótulos de índice repetidos entre meses
+    df = pd.concat((_ler_mes(f, cols) for f in files), ignore_index=True)
     # só voos não cancelados nem desviados e com atraso registado
     df = df[(df.CANCELLED == 0) & (df.DIVERTED == 0) & df.ARR_DELAY.notna()]
     y = pd.cut(df.ARR_DELAY, [-np.inf, 15, 60, np.inf], right=False,
@@ -63,10 +76,12 @@ def main(config_path):
     X, y, data_version = load_data(data_dir)
     tr = X.FL_DATE < cfg["split_date"]
     X_tr, y_tr, X_va, y_va = X[tr], y[tr], X[~tr], y[~tr]
+    del X, y  # liberta a cópia completa; ficam só treino e validação
     if len(X_va) == 0 or len(X_tr) == 0:
         raise ValueError("split_date deixa treino ou validação vazios")
-    if len(X_tr) > cfg["sample_rows"]:
-        idx = X_tr.sample(cfg["sample_rows"], random_state=42).index
+    frac = cfg.get("sample_frac")  # null = usa tudo; só amostra o treino
+    if frac:
+        idx = X_tr.sample(frac=frac, random_state=cfg.get("seed", 42)).index
         X_tr, y_tr = X_tr.loc[idx], y_tr.loc[idx]
 
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
@@ -86,8 +101,8 @@ def main(config_path):
         pred = pipe.predict(X_va)
         macro_f1 = f1_score(y_va, pred, average="macro")
         mlflow.log_params({"model": "HGB", "max_iter": cfg["max_iter"],
-                           "split_date": cfg["split_date"], "n_train": len(X_tr),
-                           "n_val": len(X_va)})
+                           "split_date": cfg["split_date"], "sample_frac": frac,
+                           "n_train": len(X_tr), "n_val": len(X_va)})
         mlflow.log_metric("macro_f1_val", macro_f1)
         for lab, f in zip(pipe.classes_,
                           f1_score(y_va, pred, average=None, labels=pipe.classes_)):
