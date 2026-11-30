@@ -12,7 +12,7 @@ Como verificar, reiniciar, recuperar e preparar as duas VMs do projeto. As razõ
 | Projeto compose | `laia-vm1` | `laia-vm2` |
 | Runner GitHub | `vm1` (labels `vm1,train`), utilizador `ghrunner` | `vm2` (labels `vm2,deploy`), utilizador `ghrunner` |
 | Código | clone em `/srv/laia/repo` (deploy key só de leitura) | pasta do runner: `/home/ghrunner/actions-runner/_work/LAIA_Proj/LAIA_Proj` |
-| Dados e estado | `/srv/laia/data` (Parquet BTS), `/srv/laia/backups` | `/srv/laia/state`, `/srv/laia/predictions/{prod,staging}`, `/srv/laia/labels` |
+| Dados e estado | `/srv/laia/data` (24 Parquet BTS 2022–2023, 13,6 M voos, 73 MB), `/srv/laia/backups` | `/srv/laia/state`, `/srv/laia/predictions/{prod,staging}`, `/srv/laia/labels` |
 | Portas abertas | 22; 5000 só para a VM2 (D9) | 22, 8000 |
 
 `/srv/laia` é um link para `/data/laia`: tudo o que é do projeto fica no disco extra (D10).
@@ -49,8 +49,8 @@ docker compose up -d                     # depois de um git pull que mude o comp
 # VM2: produção (sem mudar de imagem)
 docker compose -p laia-vm2 restart serve-prod
 
-# Runner (qualquer VM)
-cd /home/ghrunner/actions-runner && sudo ./svc.sh stop && sudo ./svc.sh start
+# Runner (qualquer VM; a pasta /home/ghrunner é privada, por isso tudo com sudo)
+sudo bash -c 'cd /home/ghrunner/actions-runner && ./svc.sh stop && ./svc.sh start'
 ```
 
 Regra: o `serve-prod` só muda de imagem pelo workflow `pipeline` ou `deploy`. A exceção é o rollback manual em baixo, em emergência.
@@ -96,6 +96,35 @@ docker compose start mlflow
 
 O backup cobre os metadados (experiências, runs, registry). Os artefactos (modelos) estão no volume `laia-vm1_mlartifacts`, em `/data/docker/volumes/`.
 
+## Dados BTS (VM1)
+
+Os Parquet de 2022–2023 ficam em `/srv/laia/data` (montados só de leitura em `/data` no treino). São descarregados pelo script de A, dentro da imagem de treino, com o mesmo limite de memória. Demora cerca de 1 h; corre dentro do `tmux` para não parar se o SSH cair.
+
+```bash
+tmux new -s dados                       # sair sem parar: Ctrl+B, largar, d · voltar: tmux attach -t dados
+cd /srv/laia/repo && git pull
+docker build -f docker/train.Dockerfile -t laia-train:dados .
+docker run --rm --memory 2g --cpus 2 --user "$(id -u):$(id -g)" \
+  -v /srv/laia/data:/app/data/parquet \
+  --entrypoint python laia-train:dados -m src.data.download_bts
+```
+
+Se parar a meio (por exemplo com `Ctrl+C`), volta-se a correr o mesmo `docker run`: o script salta os meses que já existem. Antes, confirma-se que nenhum ficheiro ficou gravado a meio:
+
+```bash
+docker run --rm -v /srv/laia/data:/d --entrypoint python laia-train:dados -c "
+import glob, pyarrow.parquet as pq
+fs = sorted(glob.glob('/d/*.parquet')); total = 0
+for f in fs:
+    try: n = pq.ParquetFile(f).metadata.num_rows; total += n; print('OK  ', f[3:], f'{n:,}')
+    except Exception as e: print('MAU ', f[3:], e)
+print(len(fs), 'ficheiros,', f'{total:,}', 'voos')
+"
+docker rmi laia-train:dados             # no fim: a imagem temporária já não é precisa
+```
+
+Resultado de referência (30 nov): 24 ficheiros, 13 577 024 voos, entre 495 mil (fevereiro) e 603 mil (agosto de 2023) por mês, 73 MB no total. Um ficheiro marcado `MAU` ou um mês muito abaixo dos outros apaga-se e descarrega-se outra vez.
+
 ## Firewall
 
 **VM1, porta 5000 (D9):**
@@ -108,23 +137,59 @@ sudo VM2_IP=<novo> bash /srv/laia/repo/infra/vm1/firewall.sh   # se o IP da VM2 
 
 Teste: da VM2, `curl -s --max-time 5 http://10.17.0.247:5000/health` dá `OK`; do portátil, dá timeout.
 
-**ufw:** as VMs do DEI trazem regras abertas de origem (80, 443, 8080, 8443, 9001–9010). Uma regra aberta só expõe algo se houver um processo a escutar nessa porta; confirmar com `sudo ss -tlnp`. O `ufw` não protege as portas publicadas pelo Docker (por isso existem a D9 e o staging em `127.0.0.1`).
+**ufw:** ativo nas duas VMs, com OpenSSH (e 8000/tcp na VM2). As VMs do DEI trazem regras abertas de origem (80, 443, 8080, 8443, 9001–9010). Uma regra aberta só expõe algo se houver um processo a escutar nessa porta. Verificado a 30 nov com `sudo ss -tlnp`: na VM1 só escutam o `sshd` (22), o DNS local (`127.0.0.53` e `127.0.0.54`) e o `docker-proxy` do MLflow (5000); na VM2 só o `sshd` e o DNS local. Repetir depois de instalar serviços novos. O `ufw` não protege as portas publicadas pelo Docker (por isso existem a D9 e o staging em `127.0.0.1`). As VMs não têm IPv6 público (`ip -6 addr show scope global` vazio), por isso o `[::]:5000` não é alcançável de fora.
 
 ## Runners
 
-```bash
-# estado
-cd /home/ghrunner/actions-runner && sudo ./svc.sh status
+O runner corre como o utilizador `ghrunner` (no grupo `docker`, sem password) e fica em `/home/ghrunner/actions-runner`. No Ubuntu 24.04 essa pasta é **privada**: o `admin` não consegue fazer `cd` lá para dentro, por isso todos os comandos passam por `sudo -u ghrunner -H bash -c '...'` (como `ghrunner`) ou `sudo bash -c '...'` (como root). Não usar `sudo -iu ghrunner` seguido de comandos colados: o resto da colagem perde-se ou corre no utilizador errado.
 
-# voltar a registar (token novo em Settings → Actions → Runners → New self-hosted runner)
-sudo ./svc.sh stop && sudo ./svc.sh uninstall
-sudo -u ghrunner ./config.sh remove --token <TOKEN>
-sudo -u ghrunner ./config.sh --url https://github.com/furdurico/LAIA_Proj --token <TOKEN> \
-  --name vm1 --labels vm1,train --unattended          # VM2: --name vm2 --labels vm2,deploy
-sudo ./svc.sh install ghrunner && sudo ./svc.sh start
+**1. Preparar (sem token)**
+
+```bash
+sudo adduser --disabled-password --gecos "" ghrunner
+sudo usermod -aG docker ghrunner
+id ghrunner                                          # tem de incluir docker
+# VM1: o runner só lê os dados
+sudo -u ghrunner ls /srv/laia/data | head -3
+# VM2: o runner escreve o estado do deploy
+sudo chown -R ghrunner /srv/laia/state /srv/laia/labels
+
+# descarregar a versão mais recente (colar o bloco inteiro de uma vez)
+sudo -u ghrunner -H bash -c '
+set -e
+mkdir -p ~/actions-runner && cd ~/actions-runner
+V=$(curl -s --max-time 20 https://api.github.com/repos/actions/runner/releases/latest | jq -r .tag_name | sed "s/^v//")
+echo "versão: $V"
+curl -fL --progress-bar -o runner.tgz "https://github.com/actions/runner/releases/download/v$V/actions-runner-linux-x64-$V.tar.gz"
+tar xzf runner.tgz && rm runner.tgz
+ls
+'
+sudo /home/ghrunner/actions-runner/bin/installdependencies.sh
+sudo -u ghrunner -H bash -c 'cd ~/actions-runner && ./config.sh --version'   # 2.338.2 a 30 nov
 ```
 
-Teste: Actions → `runner-check` → Run workflow; os dois jobs ficam verdes.
+**2. Registar (com o token de Settings → Actions → Runners → New self-hosted runner, válido 1 h)**
+
+```bash
+sudo -u ghrunner -H bash -c 'cd ~/actions-runner && ./config.sh --url https://github.com/furdurico/LAIA_Proj --token <TOKEN> --name vm1 --labels vm1,train --unattended'
+# VM2: --name vm2 --labels vm2,deploy
+sudo bash -c 'cd /home/ghrunner/actions-runner && ./svc.sh install ghrunner && ./svc.sh start && ./svc.sh status'
+```
+
+O `svc.sh` só aparece depois do `config.sh`. O serviço arranca sozinho em cada reboot.
+
+**3. Estado e novo registo**
+
+```bash
+sudo bash -c 'cd /home/ghrunner/actions-runner && ./svc.sh status'
+
+# voltar a registar (token novo)
+sudo bash -c 'cd /home/ghrunner/actions-runner && ./svc.sh stop && ./svc.sh uninstall'
+sudo -u ghrunner -H bash -c 'cd ~/actions-runner && ./config.sh remove --token <TOKEN>'
+# depois, o passo 2
+```
+
+Teste: Actions → `runner-check` → Run workflow; os dois jobs ficam verdes. Um job parado em "Waiting for a runner" quer dizer que o runner dessa VM não está ligado.
 
 ## Libertar disco
 
@@ -192,6 +257,33 @@ sudo chown -R 10001:10001 /srv/laia/predictions   # utilizador da imagem de serv
 # 8. sudo reboot e repetir a verificação
 ```
 
+**Só na VM1: MLflow, firewall e backup** (feito a 30 nov; precisa da deploy key `~/.ssh/laia_deploy` adicionada ao repo, só de leitura)
+
+```bash
+ssh -i ~/.ssh/laia_deploy -o IdentitiesOnly=yes -T git@github.com    # "Hi furdurico/LAIA_Proj!"
+sudo mkdir -p /data/laia && sudo chown $USER /data/laia
+[ -e /srv/laia ] || sudo ln -s /data/laia /srv/laia
+GIT_SSH_COMMAND="ssh -i ~/.ssh/laia_deploy -o IdentitiesOnly=yes" \
+  git clone git@github.com:furdurico/LAIA_Proj.git /srv/laia/repo
+git -C /srv/laia/repo config core.sshCommand "ssh -i ~/.ssh/laia_deploy -o IdentitiesOnly=yes"
+
+cd /srv/laia/repo/infra/vm1
+cp .env.example .env
+sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env && chmod 600 .env
+docker compose up -d --build
+docker compose ps && curl -s localhost:5000/health; echo   # db e mlflow healthy; OK
+docker stats --no-stream                                    # limites 256MiB e 512MiB
+
+sudo ufw allow OpenSSH && sudo ufw enable
+sudo cp /srv/laia/repo/infra/vm1/laia-firewall.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now laia-firewall
+
+./backup.sh
+(crontab -l 2>/dev/null; echo '0 3 * * * /srv/laia/repo/infra/vm1/backup.sh >> /srv/laia/backups/backup.log 2>&1') | crontab -
+```
+
+Valores de referência a 30 nov, sem runs: MLflow 269 MiB / 512 MiB, Postgres 37 MiB / 256 MiB, primeiro backup 4 KB.
+
 **Numa VM em que o Docker já tem dados** (VM1, 23 nov), em vez dos passos 2 e 3: parar tudo (`sudo systemctl stop docker.socket docker containerd`), copiar com `sudo rsync -aHAX --numeric-ids /var/lib/docker/ /data/docker/` e o mesmo para `/var/lib/containerd/`, aplicar a configuração, arrancar, fazer reboot e só depois apagar as pastas antigas em `/var/lib`.
 
 ## Problemas conhecidos
@@ -204,3 +296,9 @@ sudo chown -R 10001:10001 /srv/laia/predictions   # utilizador da imagem de serv
 | `Permission denied` no SSH à VM2 (9 nov) | Era a password inicial; entrar pela consola do XO e mudar com `passwd` |
 | Swap com 5.5Gi em vez de 4Gi | A VM já trazia 1.5 GiB em `/swap.img`; ficam as duas |
 | Imagens a encher o disco do sistema apesar do `data-root` | No Docker 29 também é preciso mudar o `root` do containerd (D10) |
+| `cd: /home/ghrunner/actions-runner: Permission denied` | No Ubuntu 24.04 as pastas pessoais são privadas; usar `sudo -u ghrunner -H bash -c '...'` ou `sudo bash -c '...'` (ver Runners) |
+| Comandos colados a seguir a `ssh`, `sudo -iu` ou `exit` não correm, ou correm na máquina ou no utilizador errados | O comando muda de máquina ou de utilizador e o resto da colagem fica no buffer. Colar um bloco de cada vez e esperar pelo prompt |
+| As duas VMs têm o mesmo prompt (`admin@ubuntu24`) | Confirmar sempre com `hostname -I` (`10.17.0.247` é a VM1, `10.17.0.159` a VM2) |
+| `curl -sI https://transtats.bts.gov` dá `404` | Normal: a raiz do site não existe. O script usa `/PREZIP/...zip`, que dá `200` |
+| Os Parquet BTS ocupam 73 MB e não 1–2 GB | Só 12 colunas, tipos compactos e compressão zstd. Confirmar com a contagem de linhas (ver Dados BTS) |
+| `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |
