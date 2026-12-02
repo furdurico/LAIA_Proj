@@ -15,7 +15,8 @@ def _coerce(kind: Kind, value: Any) -> Any:
         return None
     if kind is Kind.DATE:
         try:
-            return date.fromisoformat(value) if isinstance(value, str) else None
+            # Validated as a real date, delivered as an ISO string (the model's contract).
+            return date.fromisoformat(value).isoformat() if isinstance(value, str) else None
         except ValueError:
             return None
     if kind is Kind.STR:
@@ -23,7 +24,7 @@ def _coerce(kind: Kind, value: Any) -> Any:
             return value.strip()
         return None
     # Kind.NUM: bool is an int subclass in Python, but True is not a distance.
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
     try:
         number = float(value)
@@ -54,12 +55,10 @@ class ClassifyRequest(BaseModel):
         return [clean_instance(item) for item in v]
 
     def to_dataframe(self) -> pd.DataFrame:
+        """Model input with the contract's dtypes: strings as object, numbers as float64."""
         df = pd.DataFrame(self.instances, columns=list(INPUT_COLUMNS))
         for col, kind in INPUT_COLUMNS.items():
-            if kind is Kind.DATE:
-                df[col] = pd.to_datetime(df[col])
-            elif kind is Kind.NUM:
-                df[col] = df[col].astype("float64")
+            df[col] = df[col].astype("float64" if kind is Kind.NUM else object)
         return df
 
 

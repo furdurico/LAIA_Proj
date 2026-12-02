@@ -1,0 +1,91 @@
+# Pipeline completo: push na main → treino (VM1) → staging (VM2) → gate (VM1)
+#                     → produção (VM2) → alias production no MLflow.
+# Na página do run, o GitHub desenha este grafo de jobs.
+name: pipeline
+
+on:
+  push:
+    branches: [main]
+    # Só treina quando muda o que afeta o modelo ou as imagens
+    paths: ["src/**", "configs/**", "docker/**", "requirements.txt"]
+  workflow_dispatch:
+    inputs:
+      config:
+        description: "train.yaml = amostra; train_full.yaml = dados todos (só se couber em 2 GB)"
+        type: choice
+        options: [configs/train.yaml, configs/train_full.yaml]
+        default: configs/train.yaml
+
+permissions:
+  contents: read
+  packages: write   # o deploy.yml publica a imagem no GHCR
+
+# Um pipeline de cada vez; um push novo espera que o anterior acabe (não o cancela)
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  # 1. Treina e regista; o treino só põe o alias staging se bater a baseline
+  train:
+    uses: ./.github/workflows/train.yml
+    with:
+      config: ${{ inputs.config || 'configs/train.yaml' }}
+
+  # 2. Só se o modelo novo passou a baseline (promoted_to_staging = true)
+  deploy-staging:
+    needs: train
+    if: needs.train.outputs.staging == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: staging
+      model_version: ${{ needs.train.outputs.model_version }}
+    secrets: inherit
+
+  # 3. Gate de promoção (src/monitoring/promotion_gate.py, de A): compara @staging com
+  #    @production nos mesmos dados com labels (hold-out temporal a partir de 2023-07).
+  #    Reprova (exit 1) se o macro-F1 piorar mais de 0,005 ou o F1 de severe_delay
+  #    cair mais de 0,02. Sem modelo em produção, o candidato passa.
+  #    Corre na VM1 porque é lá que estão os dados.
+  gate:
+    needs: [train, deploy-staging]
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Comparar candidato (staging) com produção
+        run: |
+          IMG=laia-train:${{ github.sha }}
+          docker image inspect "$IMG" >/dev/null 2>&1 || docker build -f docker/train.Dockerfile -t "$IMG" .
+          docker run --rm --network host --memory 2g --cpus 2 \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e OMP_NUM_THREADS=2 \
+            -e MLFLOW_TRACKING_URI="${{ vars.MLFLOW_TRACKING_URI }}" \
+            -v /srv/laia/data:/data:ro \
+            --entrypoint python "$IMG" \
+            -m src.monitoring.promotion_gate check --data /data --since 2023-07-01
+
+  # 4. Produção recebe a mesma imagem que passou em staging (sem novo build)
+  deploy-production:
+    needs: gate
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: production
+    secrets: inherit
+
+  # 5. D5: o alias production só muda depois de o deploy de produção correr bem,
+  #    para o registry dizer sempre a verdade sobre o que está servido
+  promote-alias:
+    needs: [train, deploy-production]
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Alias production → versão ${{ needs.train.outputs.model_version }}
+        run: |
+          IMG=laia-train:${{ github.sha }}
+          docker image inspect "$IMG" >/dev/null 2>&1 || docker build -f docker/train.Dockerfile -t "$IMG" .
+          docker run --rm --network host \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e MLFLOW_TRACKING_URI="${{ vars.MLFLOW_TRACKING_URI }}" \
+            --entrypoint python "$IMG" \
+            -m src.monitoring.promotion_gate promote --version "${{ needs.train.outputs.model_version }}"

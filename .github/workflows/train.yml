@@ -1,0 +1,91 @@
+# Treino na VM1 (D2): corre no runner self-hosted "vm1", que chega ao MLflow e aos dados BTS.
+# Pode ser lançado à mão (Actions → train → Run workflow) ou chamado pelo pipeline.yml.
+#
+# Contrato com a Pessoa A (docs/contracts.md, secção 2):
+#   comando   python -m src.train.train --config <config>   (ENTRYPOINT da imagem de treino)
+#   variáveis MLFLOW_TRACKING_URI, DATA_DIR, GIT_SHA, TRIGGER
+#   saída     outputs/run_info.json com model_version e promoted_to_staging
+name: train
+
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: "train.yaml = amostra; train_full.yaml = dados todos (só se couber em 2 GB)"
+        type: choice
+        options: [configs/train.yaml, configs/train_full.yaml]
+        default: configs/train.yaml
+  workflow_call:
+    inputs:
+      config:
+        type: string
+        default: configs/train.yaml
+    outputs:
+      model_version:
+        value: ${{ jobs.train.outputs.model_version }}
+      staging:
+        value: ${{ jobs.train.outputs.staging }}
+
+permissions:
+  contents: read
+
+# Um treino de cada vez: dois em paralelo não cabem nos 4 GiB da VM1
+concurrency:
+  group: train
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 120
+    outputs:
+      model_version: ${{ steps.info.outputs.model_version }}
+      staging: ${{ steps.info.outputs.staging }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build da imagem de treino
+        run: docker build -f docker/train.Dockerfile -t laia-train:${{ github.sha }} .
+
+      # --network host: o contentor chega ao MLflow pelo IP da VM1
+      # --memory 2g --cpus 2: limite combinado com A (orçamento de 20 nov)
+      # --user: os ficheiros em outputs/ ficam com o dono do runner
+      # OMP_NUM_THREADS=2: o HistGradientBoosting usa só os 2 vCPU
+      - name: Treinar e registar no MLflow
+        env:
+          CONFIG: ${{ inputs.config || 'configs/train.yaml' }}
+        run: |
+          mkdir -p outputs
+          rm -f outputs/run_info.json
+          docker run --rm --network host --memory 2g --cpus 2 \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e OMP_NUM_THREADS=2 \
+            -e MLFLOW_TRACKING_URI="${{ vars.MLFLOW_TRACKING_URI }}" \
+            -e GIT_SHA="${{ github.sha }}" \
+            -e TRIGGER="${{ github.event_name }}" \
+            -e DATA_DIR=/data \
+            -v /srv/laia/data:/data:ro \
+            -v "$PWD/outputs:/app/outputs" \
+            laia-train:${{ github.sha }} --config "$CONFIG"
+
+      - name: Ler o run_info.json
+        id: info
+        run: |
+          cat outputs/run_info.json
+          V=$(jq -r .model_version outputs/run_info.json)
+          S=$(jq -r .promoted_to_staging outputs/run_info.json)
+          F1=$(jq -r .macro_f1_val outputs/run_info.json)
+          echo "model_version=$V" >> "$GITHUB_OUTPUT"
+          echo "staging=$S" >> "$GITHUB_OUTPUT"
+          echo "### Treino: versão $V · macro-F1 de validação $F1 · staging=$S" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: run-info
+          path: outputs/run_info.json
+
+      # Guarda as 2 imagens de treino mais recentes (a atual é usada pelo gate do pipeline)
+      - name: Limpar imagens de treino antigas
+        if: always()
+        run: |
+          docker images laia-train --format '{{.Repository}}:{{.Tag}}' | tail -n +3 | xargs -r docker rmi || true
+          docker builder prune -f --filter until=168h

@@ -1,0 +1,36 @@
+# Teste dos runners self-hosted das duas VMs. Apagar depois da integração.
+# Actions → runner-check → Run workflow. Os dois jobs têm de ficar verdes.
+name: runner-check
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  vm1:
+    runs-on: [self-hosted, vm1]
+    steps:
+      - name: Docker, MLflow, dados e disco
+        run: |
+          hostname
+          docker version --format 'Docker {{.Server.Version}}'
+          docker info --format 'Root: {{.DockerRootDir}}'
+          curl -fsS "${{ vars.MLFLOW_TRACKING_URI }}/health" && echo " <- MLflow"
+          echo "Parquet em /srv/laia/data: $(ls /srv/laia/data/*.parquet 2>/dev/null | wc -l) (esperado: 24)"
+          df -h / /data
+          free -h
+
+  vm2:
+    runs-on: [self-hosted, vm2]
+    steps:
+      - name: Docker, acesso ao MLflow, pastas e disco
+        run: |
+          hostname
+          docker version --format 'Docker {{.Server.Version}}'
+          docker info --format 'Root: {{.DockerRootDir}}'
+          # Prova que a regra DOCKER-USER da VM1 (D9) deixa a VM2 passar
+          curl -fsS "${{ vars.MLFLOW_TRACKING_URI }}/health" && echo " <- MLflow visto da VM2"
+          test -w /srv/laia/state && echo "/srv/laia/state: escrita OK"
+          ls -ld /srv/laia/state /srv/laia/predictions/prod
+          df -h / /data
+          free -h

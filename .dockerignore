@@ -1,0 +1,20 @@
+# O que NÃO vai para o contexto do docker build (enviado ao Docker em cada build).
+# Menos ficheiros = build mais rápido e sem dados nem segredos dentro das imagens.
+#
+# A pasta model/ NÃO está aqui de propósito: o docker/serve.Dockerfile faz COPY model/
+# (D4). No deploy vem do scripts/fetch_model.py; no CI, do scripts/make_dummy_model.py.
+.git/
+testes/
+.venv/
+data/
+*.parquet
+mlruns/
+mlartifacts/
+mlflow.db
+outputs/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+.env
+*.env

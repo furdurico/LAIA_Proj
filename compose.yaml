@@ -1,0 +1,20 @@
+include:
+  - infra/vm1/compose.yaml
+
+services:
+  train:
+    build: { context: ., dockerfile: docker/train.Dockerfile }
+    profiles: ["train"]
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data:ro
+      - ./outputs:/app/outputs
+    depends_on:
+      mlflow: { condition: service_healthy }
+
+  api:
+    build: { context: ., dockerfile: docker/serve.Dockerfile }
+    profiles: ["api"]
+    ports: ["8000:8000"]
