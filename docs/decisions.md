@@ -129,13 +129,12 @@ Cada decisão tem o motivo e a alternativa que ficou de fora.
 ## 8. Resultados (macro-F1 na validação)
 | Versão | Amostra | macro-F1 | baseline |
 |---|---|---|---|
-| v2 (sem features novas) | 20% treino / 50% val | 0,3063 | 0,2983 |
+| v3 (sem features novas) | 20% / 50% | 0,3745 | 0,2984 |
 | dev (sem features novas) | 2% / 5% | 0,3720 | 0,2982 |
-| v3 (com features novas) | 2% / 5% | 0,3731 | 0,2982 |
-| v3 (com features novas) | 20% / 50% | _a preencher_ | |
+| dev (com features novas) | 2% / 5% | 0,3731 | 0,2982 |
+| v4 (com features novas) | 20% / 50% | 0,3758 | 0,2984 |
 
-- O ganho das features em dev (+0,001) está dentro do ruído. Falta a corrida a 20% e a ablação (uma feature de cada vez) para concluir o efeito de cada uma.
-- A diferença entre dev e 20% vem sobretudo da amostra de validação, não do modelo. Os números só se comparam com a mesma amostra.
+- Com a mesma amostra (20% treino, 50% val): sem features 0,3745, com features 0,3758 (+0,0013; F1 severe 0,189 contra 0,192). O ganho é marginal e vem de uma só semente. O salto da v2 (0,3063) vem do `class_weight: balanced`, não das features.
 
 ## 9. Por decidir ou por medir
 - Margem do gate de promoção (hoje: bater a baseline). Pode ser mais exigente, por exemplo +0,01.
