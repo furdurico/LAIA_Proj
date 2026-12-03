@@ -27,7 +27,7 @@ from sklearn.preprocessing import OrdinalEncoder
 
 from src.config import ALLOWED, LABELS, STR_COLS, delay_to_label, to_model_input
 from src.evaluation import classification_metrics
-from src.features import CAT_FEATURES, FlightFeatures
+from src.features import CAT_FEATURES, FEATURES, FlightFeatures, build_occupancy
 from src.monitoring.drift import build_reference
 
 OUTPUTS = Path("outputs")
@@ -89,7 +89,7 @@ def load_data(data_dir, split_date, frac=None, seed=42, val_frac=None):
     return X_tr, y_tr, X_va, y_va, data_version(files)
 
 
-def build_pipeline(params):
+def build_pipeline(params, occupancy=None):
     n_cat = len(CAT_FEATURES)  # as features categóricas são as primeiras colunas
     enc = ColumnTransformer(
         [
@@ -116,7 +116,7 @@ def build_pipeline(params):
         class_weight=params.get("class_weight"),
         random_state=params.get("seed", 42),
     )
-    return Pipeline([("feat", FlightFeatures()), ("enc", enc), ("clf", clf)])
+    return Pipeline([("feat", FlightFeatures(occupancy=occupancy)), ("enc", enc), ("clf", clf)])
 
 
 def main(config_path):
@@ -124,13 +124,17 @@ def main(config_path):
     seed = cfg.get("seed", 42)
     git_sha = os.getenv("GIT_SHA", "local")
     trigger = os.getenv("TRIGGER", "manual")
+    data_dir = os.getenv("DATA_DIR", "data/parquet")
 
     frac = cfg.get("sample_frac")  # null = usa todo o treino
     val_frac = cfg.get("val_sample_frac")  # null = valida em todos os meses de validação
     # split temporal: validação = meses mais recentes; amostra estratificada por mês
-    X_tr, y_tr, X_va, y_va, dv = load_data(
-        os.getenv("DATA_DIR", "data/parquet"), cfg["split_date"], frac, seed, val_frac
-    )
+    X_tr, y_tr, X_va, y_va, dv = load_data(data_dir, cfg["split_date"], frac, seed, val_frac)
+
+    # ocupação típica de cada aeroporto: só datas de treino, em todos os meses (não na
+    # amostra), guardada dentro do modelo
+    files = sorted(Path(data_dir).rglob("*.parquet"))
+    occupancy = build_occupancy(files, cfg["split_date"])
 
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
     mlflow.set_experiment(cfg["experiment"])
@@ -147,7 +151,8 @@ def main(config_path):
         "seed": seed,
         "n_train": len(X_tr),
         "n_val": len(X_va),
-        "features": ",".join(ALLOWED),
+        "features": ",".join(FEATURES),
+        "occupancy_rows": len(occupancy),
     }
 
     with mlflow.start_run(run_name="baseline-majority"):
@@ -158,7 +163,7 @@ def main(config_path):
         mlflow.log_metric("macro_f1_val", base_m["macro_f1"])
 
     params = cfg.get("model", {})
-    pipe = build_pipeline({**params, "seed": seed})
+    pipe = build_pipeline({**params, "seed": seed}, occupancy)
     with mlflow.start_run(run_name="hgb") as run:
         mlflow.set_tags(tags)
         mlflow.log_params({"model": "HGB", **params, **data_params})
