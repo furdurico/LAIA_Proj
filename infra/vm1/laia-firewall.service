@@ -1,0 +1,16 @@
+# Repõe a regra DOCKER-USER do MLflow (D9) em cada arranque, depois do Docker.
+# Instalar na VM1:
+#   sudo cp /srv/laia/repo/infra/vm1/laia-firewall.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now laia-firewall
+[Unit]
+Description=LAIA: só a VM2 chega ao MLflow (cadeia DOCKER-USER)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /srv/laia/repo/infra/vm1/firewall.sh
+
+[Install]
+WantedBy=multi-user.target

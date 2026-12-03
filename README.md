@@ -112,11 +112,13 @@ A versão do cliente `mlflow` tem de coincidir com a do servidor (2.22.0); ver D
 ├── docker/
 │   └── train.Dockerfile    # imagem de treino (serve.Dockerfile por fazer)
 ├── infra/
-│   ├── vm1/                # MLflow e Postgres: compose.yaml, mlflow.Dockerfile, .env.example
+│   ├── vm1/                # MLflow e Postgres: compose.yaml, mlflow.Dockerfile, .env.example,
+│   │                       #   backup.sh, firewall.sh + laia-firewall.service (D9)
 │   └── vm2/                # staging e produção (por fazer)
 ├── scripts/
 │   └── fetch_model.py      # descarrega o modelo do registry para model/
 ├── docs/decisions.md       # decisões técnicas e alternativas rejeitadas
+├── docs/runbook.md         # operação das VMs: verificar, reiniciar, rollback, backup, VM nova
 ├── .github/workflows/      # CI/CD (por fazer)
 └── requirements-dev.txt    # ferramentas de desenvolvimento: ruff, pytest, pytest-cov
 ```
