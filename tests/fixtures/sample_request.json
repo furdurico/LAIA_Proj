@@ -1,0 +1,31 @@
+{
+  "instances": [
+    {
+      "FL_DATE": "2025-05-15",
+      "OP_UNIQUE_CARRIER": "AA",
+      "ORIGIN": "JFK",
+      "DEST": "LAX",
+      "CRS_DEP_TIME": 1430,
+      "CRS_ARR_TIME": 1810,
+      "DISTANCE": 2475
+    },
+    {
+      "FL_DATE": "2025-05-16",
+      "OP_UNIQUE_CARRIER": "DL",
+      "ORIGIN": "ATL",
+      "DEST": "ORD",
+      "CRS_DEP_TIME": 645,
+      "CRS_ARR_TIME": 805,
+      "DISTANCE": 606
+    },
+    {
+      "FL_DATE": "2025-05-17",
+      "OP_UNIQUE_CARRIER": "ZZ",
+      "ORIGIN": "XXX",
+      "DEST": "SEA",
+      "CRS_DEP_TIME": 2010,
+      "CRS_ARR_TIME": 2350,
+      "DISTANCE": 1200
+    }
+  ]
+}

@@ -50,9 +50,6 @@ jobs:
           zricethezav/gitleaks:v8.18.4 detect --source /repo --redact --verbose
 
   build-images:
-    # Desligado até existirem na main o requirements.txt, o docker/serve.Dockerfile
-    # e o scripts/make_dummy_model.py (A e B). Depois, apagar esta linha.
-    if: false
     runs-on: ubuntu-latest
     needs: lint-test
     steps:

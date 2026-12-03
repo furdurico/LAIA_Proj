@@ -69,17 +69,17 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 
 | O quê | Valor combinado | Estado |
 | --- | --- | --- |
-| Imagem | `docker/serve.Dockerfile`, com `COPY model/ /app/model/` (o modelo vai dentro da imagem, D4) | por fazer |
-| Modelo em produção | `MODEL_PATH=/app/model` por omissão; carregado com `mlflow.pyfunc.load_model` no arranque | por fazer (hoje há `MODEL_URI`) |
-| Desenvolvimento | `MODEL_URI` opcional para carregar do MLflow; o modelo falso só é usado se **nem** `MODEL_PATH` **nem** `MODEL_URI` existirem | parcial |
+| Imagem | `docker/serve.Dockerfile`, com `COPY model/ /app/model/` (o modelo vai dentro da imagem, D4); utilizador não-root com UID 10001; `GIT_SHA` como build arg | ✅ (por testar o build: Docker) |
+| Modelo em produção | `MODEL_PATH=/app/model` por omissão; carregado com `mlflow.pyfunc.load_model` no arranque | ✅ |
+| Desenvolvimento | `MODEL_URI` (opcional, tem prioridade) carrega do MLflow. Sem modelo, a API arranca mas responde `503`; o modelo falso só existe com `ALLOW_FAKE_MODEL=1` (testes) | ✅ |
 | Porta | `8000` dentro do contentor; 1 worker do uvicorn | a confirmar |
-| `GET /health` | `200` só com o modelo carregado; JSON com `model_version` (lido de `model/VERSION`) e `git_sha` (variável `GIT_SHA`); `503` sem modelo | parcial |
+| `GET /health` | `200` só com o modelo carregado; JSON com `model_version` (lido de `model/VERSION`) e `git_sha` (variável `GIT_SHA`); `503` sem modelo | ✅ |
 | `POST /classify` | Formato da secção 1; `422` para pedidos mal formados (lista vazia, `instances` em falta, mais de `MAX_BATCH_SIZE` registos); `503` sem modelo; `500` se o modelo devolver algo inválido | ✅ |
 | Tamanho do lote | `MAX_BATCH_SIZE` (por omissão 10 000); tem de aguentar 1000 registos num pedido dentro dos limites de recursos | ✅ / teste de carga a 27 nov |
-| `GET /metrics` | Formato Prometheus (`prometheus-fastapi-instrumentator`) + contador `predictions_total{class="..."}` | por fazer (fase 2) |
-| Log de predições | Escrito em `/data/predictions` (volume da VM2) | por fazer (fase 2) |
-| Pedido de exemplo | `tests/fixtures/sample_request.json`, usado pelo `scripts/smoke_test.sh` no CI e no deploy | por fazer |
-| Modelo falso | `scripts/make_dummy_model.py model/`: cria um pyfunc trivial **com a mesma signature** do modelo real, para o CI construir e testar a imagem sem treino | por fazer |
+| `GET /metrics` | Formato Prometheus (`prometheus-fastapi-instrumentator`) + contador `predictions_total{class="..."}` | ✅ |
+| Log de predições | Escrito em `/data/predictions` (volume da VM2), um `.jsonl` por dia (UTC). Se a pasta não existir ou a escrita falhar, a API regista um aviso e responde na mesma | ✅ |
+| Pedido de exemplo | `tests/fixtures/sample_request.json`, usado pelo `scripts/smoke_test.sh` no CI e no deploy | ✅ |
+| Modelo falso | `scripts/make_dummy_model.py model/`: cria um pyfunc trivial **com a mesma signature** do modelo real, para o CI construir e testar a imagem sem treino | ✅ |
 | Recursos | `serve-prod`: 768 MB, 1 CPU; `serve-staging`: 512 MB, 0,5 CPU (só ligado durante o deploy) | — |
 
 ---
