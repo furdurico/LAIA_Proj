@@ -140,3 +140,8 @@ Cada decisão tem o motivo e a alternativa que ficou de fora.
 - Margem do gate de promoção (hoje: bater a baseline). Pode ser mais exigente, por exemplo +0,01.
 - Limiares de alerta no monitoring: medir a macro-F1 mês a mês para ver a variação normal, e usar PSI > 0,25 só com um mínimo de amostras.
 - Taxa de atraso histórica por companhia ou origem: só com codificação out-of-fold, para não haver fuga de informação.
+
+## 10. Memória medida (treino a 20% / 50%)
+- Treino completo com limite de 2 GB (`--memory=2g --memory-swap=2g`): terminou sem ser morto, pico de ≈ 1810 MiB (medido de 2 em 2 s com `docker stats`), 1,6 min.
+- Reprodutível: duas corridas com a mesma semente deram o mesmo macro-F1 (0,3758).
+- A folga é pequena (≈ 12%). Opções: reduzir `val_sample_frac` ou subir o limite da VM1.
