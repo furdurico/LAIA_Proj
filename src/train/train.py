@@ -185,6 +185,7 @@ def main(config_path):
         # distribuição de referência para a monitorização (PSI); fica no run do modelo
         reference = build_reference(pipe.named_steps["feat"].transform(X_tr), pred)
         reference["macro_f1_val"] = m["macro_f1"]
+        reference["occupancy"] = occupancy.to_dict(orient="list")
         mlflow.log_dict(reference, "reference/reference_stats.json")
 
         info = mlflow.sklearn.log_model(
