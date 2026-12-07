@@ -1,0 +1,177 @@
+# Monitorização do modelo em produção (docs/monitoring.md), no runner da VM2.
+#
+#   evaluate  todos os dias às 06:30 UTC: src.monitoring.evaluate sobre as predições dos
+#             últimos dias e as labels em /srv/laia/labels → métricas no Pushgateway e
+#             /srv/laia/state/eval.json. Se pedir retreino, lança o pipeline.
+#   alerts    a cada 30 min: lê os alertas do Prometheus e abre uma issue "[alerta] <nome>"
+#             por cada alerta critical/warning a disparar; fecha-a quando o alerta acaba.
+#
+# À mão: Actions → monitor → Run workflow (escolher a tarefa).
+name: monitor
+
+on:
+  schedule:
+    - cron: "30 6 * * *"
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Tarefa"
+        type: choice
+        options: [evaluate, alerts]
+        default: evaluate
+      days:
+        description: "Dias de predições a avaliar"
+        type: number
+        default: 7
+      retrain:
+        description: "Se a avaliação pedir retreino, lançar o pipeline"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write   # lançar o pipeline (workflow_dispatch)
+  issues: write    # issues de alerta
+
+jobs:
+  evaluate:
+    if: github.event.schedule == '30 6 * * *' || inputs.task == 'evaluate'
+    runs-on: [self-hosted, vm2]
+    timeout-minutes: 30
+    concurrency:
+      group: monitor-evaluate
+      cancel-in-progress: false
+    env:
+      DAYS: ${{ inputs.days || 7 }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # A imagem de treino já tem src/ e as dependências (pandas, mlflow, prometheus-client).
+      # Na VM2 o build fica em cache: só refaz quando mudam o requirements.txt ou o src/.
+      - name: Build da imagem de avaliação
+        run: docker build -q -f docker/train.Dockerfile -t laia-monitor:${{ github.sha }} .
+
+      # Copia só os ficheiros diários (YYYY-MM-DD.jsonl) da janela: o log cresce sem limite
+      - name: Predições dos últimos ${{ env.DAYS }} dias
+        run: |
+          W="$RUNNER_TEMP/preds"; rm -rf "$W"; mkdir -p "$W"
+          for i in $(seq 0 $((DAYS - 1))); do
+            f="/srv/laia/predictions/prod/$(date -u -d "-$i day" +%F).jsonl"
+            if [ -f "$f" ]; then cp "$f" "$W/"; fi
+          done
+          echo "Ficheiros: $(ls "$W" | wc -l) · linhas: $(cat "$W"/*.jsonl 2>/dev/null | wc -l)"
+          echo "Labels em /srv/laia/labels: $(ls /srv/laia/labels | wc -l) ficheiro(s)"
+
+      # A referência (distribuições do treino) é a do modelo que está a servir;
+      # guarda-se por versão para não usar a de um modelo antigo depois de um deploy.
+      - name: Versão em produção
+        id: prod
+        run: |
+          V=$(curl -fsS localhost:8000/health | jq -r .model_version)
+          echo "Modelo em produção: v$V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Avaliar e publicar no Pushgateway
+        run: |
+          docker run --rm --network host --memory 1g --cpus 1 \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e OMP_NUM_THREADS=1 \
+            -e MLFLOW_TRACKING_URI="${{ vars.MLFLOW_TRACKING_URI }}" \
+            -v "$RUNNER_TEMP/preds:/preds:ro" \
+            -v /srv/laia/labels:/labels:ro \
+            -v /srv/laia/state:/state \
+            --entrypoint python laia-monitor:${{ github.sha }} \
+            -m src.monitoring.evaluate \
+              --predictions /preds --labels /labels \
+              --reference "/state/reference-v${{ steps.prod.outputs.version }}.json" \
+              --alias production \
+              --pushgateway localhost:9091 \
+              --out /state/eval.json
+
+      - name: Resumo
+        id: eval
+        run: |
+          E=/srv/laia/state/eval.json
+          jq '{n_predictions, n_labeled, macro_f1: .global.macro_f1, prediction_psi,
+               max_feature_psi: ([.feature_psi[]?] | max), retrain, retrain_reasons,
+               retrain_blocked_by_cooldown, degraded_groups}' "$E"
+          echo "retrain=$(jq -r .retrain "$E")" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Avaliação do modelo v${{ steps.prod.outputs.version }} (últimos $DAYS dias)"
+            jq -r '"- Predições: \(.n_predictions) · com label: \(.n_labeled)",
+                   "- macro-F1: \(.global.macro_f1 // "sem labels")",
+                   "- PSI das predições: \(.prediction_psi // "-") · PSI máximo das features: \(([.feature_psi[]?] | max) // "-")",
+                   "- Subgrupos degradados: \(.degraded_groups // [] | length)",
+                   "- Retreino: \(.retrain) \(.retrain_reasons | join("; "))"' "$E"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # O cron lança sempre; à mão, só com a opção "retrain". O próprio evaluate impõe
+      # no máximo um retreino a cada 7 dias (last_retrain_ts no eval.json).
+      - name: Lançar o retreino (pipeline)
+        if: steps.eval.outputs.retrain == 'true' && (github.event_name == 'schedule' || inputs.retrain)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/pipeline.yml/dispatches" \
+            -d '{"ref":"main"}'
+          echo "### Retreino lançado: Actions → pipeline" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Limpar imagens de avaliação antigas
+        if: always()
+        run: |
+          docker images laia-monitor --format '{{.Repository}}:{{.Tag}}' | tail -n +3 | xargs -r docker rmi || true
+
+  alerts:
+    if: github.event.schedule == '*/30 * * * *' || inputs.task == 'alerts'
+    runs-on: [self-hosted, vm2]
+    timeout-minutes: 5
+    concurrency:
+      group: monitor-alerts
+      cancel-in-progress: true
+    steps:
+      - name: Alertas do Prometheus → issues do GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API: https://api.github.com/repos/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh_api() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+
+          # Alertas critical/warning a disparar, um por nome
+          firing=$(curl -fsS localhost:9090/api/v1/alerts | jq -c '
+            [.data.alerts[] | select(.state == "firing" and .labels.severity != "info")]
+            | group_by(.labels.alertname)
+            | map({name: .[0].labels.alertname, severity: .[0].labels.severity,
+                   summaries: (map(.annotations.summary) | unique)})')
+          # Issues de alerta abertas
+          open=$(gh_api "$API/issues?state=open&per_page=100" | jq -c '
+            [.[] | select(.pull_request | not) | select(.title | startswith("[alerta] "))
+             | {number, name: (.title | ltrimstr("[alerta] "))}]')
+          echo "A disparar: $(jq -r 'map(.name) | join(", ")' <<<"$firing")"
+          echo "Issues abertas: $(jq -r 'map(.name) | join(", ")' <<<"$open")"
+
+          # Alerta novo → issue nova
+          jq -c '.[]' <<<"$firing" | while read -r a; do
+            name=$(jq -r .name <<<"$a")
+            jq -e --arg n "$name" 'any(.[]; .name == $n)' <<<"$open" >/dev/null && continue
+            body=$(jq -n --argjson a "$a" '{
+              title: ("[alerta] " + $a.name),
+              body: ("**" + $a.severity + "**\n\n" + ($a.summaries | map("- " + .) | join("\n"))
+                + "\n\nAberta pelo workflow `monitor` a partir do Prometheus da VM2."
+                + " Ver `ssh -L 9090:localhost:9090 -L 3000:localhost:3000 admin@10.17.0.159`,"
+                + " http://localhost:9090/alerts e o dashboard em http://localhost:3000."
+                + " Fecha-se sozinha quando o alerta deixar de disparar.")}')
+            gh_api -X POST "$API/issues" -d "$body" | jq -r '"Aberta #\(.number): \(.title)"'
+          done
+
+          # Alerta resolvido → comentário e issue fechada
+          jq -c '.[]' <<<"$open" | while read -r i; do
+            name=$(jq -r .name <<<"$i"); num=$(jq -r .number <<<"$i")
+            jq -e --arg n "$name" 'any(.[]; .name == $n)' <<<"$firing" >/dev/null && continue
+            gh_api -X POST "$API/issues/$num/comments" \
+              -d "{\"body\":\"Resolvido: o alerta deixou de disparar ($(date -u +%FT%TZ)).\"}" >/dev/null
+            gh_api -X PATCH "$API/issues/$num" -d '{"state":"closed"}' >/dev/null
+            echo "Fechada #$num: $name"
+          done

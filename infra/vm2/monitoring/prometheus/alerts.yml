@@ -1,0 +1,138 @@
+# Alertas da VM2 (D11). Severidades:
+#   critical / warning → o monitor.yml abre uma issue "[alerta] <nome>" no GitHub e
+#                        fecha-a quando o alerta deixa de disparar;
+#   info               → só aparece no Prometheus e no Grafana.
+# Limiares do modelo iguais aos de docs/monitoring.md (PSI 0,25; subgrupo 0,10 abaixo, ≥ 200 voos).
+groups:
+  - name: api
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A API de produção (VM2:8000) não responde ao /metrics há mais de 2 minutos."
+
+      - alert: ApiErrors5xx
+        expr: |
+          sum(rate(http_requests_total{job="api",status=~"5.."}[5m]))
+            / sum(rate(http_requests_total{job="api"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Mais de 5% dos pedidos à API acabam em erro 5xx."
+
+      # Os buckets do instrumentator são 0,1 / 0,5 / 1 s: mede-se a fração acima de 1 s.
+      # le=~"1|1.0": o Prometheus 3 normaliza "1.0" para "1" na recolha.
+      # No teste de 6 dez, 1000 voos demoraram 0,64 s (mediana).
+      - alert: ApiSlow
+        expr: |
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{job="api",handler="/classify",le=~"1|1.0"}[10m]))
+              / sum(rate(http_request_duration_seconds_count{job="api",handler="/classify"}[10m]))
+          ) > 0.10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mais de 10% dos pedidos ao /classify demoram mais de 1 s."
+
+      # Limite do contentor: 768 MB (infra/vm2/compose.yaml)
+      - alert: ApiMemoryHigh
+        expr: process_resident_memory_bytes{job="api"} > 0.85 * 768 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A API usa mais de 85% dos 768 MB do contentor."
+
+      # Também dispara a cada deploy de produção; por isso é só informativo
+      - alert: ApiRestarted
+        expr: changes(process_start_time_seconds{job="api"}[15m]) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "O processo da API reiniciou (deploy, crash ou reboot) nos últimos 15 minutos."
+
+  - name: modelo
+    rules:
+      - alert: FeatureDrift
+        expr: feature_psi{job="model_eval"} > 0.25
+        labels:
+          severity: warning
+        annotations:
+          summary: "Drift forte na feature {{ $labels.feature }} (PSI {{ $value | printf \"%.2f\" }} > 0,25)."
+
+      - alert: PredictionDrift
+        expr: prediction_psi{job="model_eval"} > 0.25
+        labels:
+          severity: warning
+        annotations:
+          summary: "As classes previstas mudaram face à validação (PSI {{ $value | printf \"%.2f\" }} > 0,25)."
+
+      - alert: DegradedCarrier
+        expr: |
+          (model_macro_f1_by_carrier{job="model_eval"}
+             < on() group_left() (model_macro_f1{job="model_eval",scope="global"} - 0.10))
+          and on(carrier) model_eval_samples_by_carrier{job="model_eval"} >= 200
+        labels:
+          severity: warning
+        annotations:
+          summary: "A companhia {{ $labels.carrier }} tem macro-F1 0,10 abaixo do global (≥ 200 voos)."
+
+      - alert: DegradedOrigin
+        expr: |
+          (model_macro_f1_by_origin{job="model_eval"}
+             < on() group_left() (model_macro_f1{job="model_eval",scope="global"} - 0.10))
+          and on(origin) model_eval_samples_by_origin{job="model_eval"} >= 200
+        labels:
+          severity: warning
+        annotations:
+          summary: "O aeroporto {{ $labels.origin }} tem macro-F1 0,10 abaixo do global (≥ 200 voos)."
+
+      # A avaliação corre todos os dias às 06:30 UTC; 26 h dão margem aos atrasos do cron do GitHub
+      - alert: EvaluationStale
+        expr: time() - model_eval_last_run_timestamp_seconds{job="model_eval"} > 26 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "A avaliação diária do modelo não corre há mais de 26 horas (ver o workflow monitor)."
+
+      - alert: LabelsStale
+        expr: time() - labels_last_update_timestamp_seconds{job="model_eval"} > 8 * 86400
+        labels:
+          severity: info
+        annotations:
+          summary: "Não chegam labels novas a /srv/laia/labels há mais de 8 dias."
+
+  - name: vm2
+    rules:
+      - alert: DiskDataLow
+        expr: |
+          node_filesystem_avail_bytes{job="node",mountpoint="/data"}
+            / node_filesystem_size_bytes{job="node",mountpoint="/data"} < 0.20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "O disco /data da VM2 tem menos de 20% livre."
+
+      - alert: DiskRootLow
+        expr: |
+          node_filesystem_avail_bytes{job="node",mountpoint="/"}
+            / node_filesystem_size_bytes{job="node",mountpoint="/"} < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "O disco do sistema da VM2 tem menos de 15% livre."
+
+      - alert: MemoryLow
+        expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A VM2 tem menos de 10% de memória disponível."
