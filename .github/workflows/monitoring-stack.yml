@@ -1,0 +1,75 @@
+# Instala ou atualiza a monitorização da VM2 (D11): Prometheus, Pushgateway, Grafana, node-exporter.
+# Corre sozinho quando muda infra/vm2/monitoring/ na main, ou à mão (Actions → monitoring-stack).
+#
+# Preparação única na VM2 (pastas e .env com a password do Grafana): docs/runbook.md, "Monitorização".
+name: monitoring-stack
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/vm2/monitoring/**", ".github/workflows/monitoring-stack.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitoring-stack
+  cancel-in-progress: false
+
+env:
+  STACK: /srv/laia/monitoring/stack
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, vm2]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      # Uma regra com erro faria o Prometheus recusar o reload; falha aqui antes de mexer na VM
+      - name: Validar a configuração e as regras do Prometheus
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/infra/vm2/monitoring/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+          python3 -c "import json; json.load(open('infra/vm2/monitoring/grafana/dashboards/laia.json'))"
+
+      - name: Confirmar a preparação da VM2
+        run: |
+          test -f /srv/laia/monitoring/.env || { echo "::error::Falta /srv/laia/monitoring/.env (docs/runbook.md, Monitorização)"; exit 1; }
+          test -w /srv/laia/monitoring || { echo "::error::/srv/laia/monitoring não é do ghrunner"; exit 1; }
+          test -d /srv/laia/monitoring/pushgateway || { echo "::error::Falta /srv/laia/monitoring/pushgateway"; exit 1; }
+
+      # Copia para fora da pasta do runner: o checkout seguinte não mexe nos ficheiros montados
+      - name: Copiar a configuração para /srv/laia/monitoring/stack
+        run: rsync -a --delete infra/vm2/monitoring/ "$STACK/"
+
+      - name: Arrancar ou atualizar os contentores
+        working-directory: ${{ env.STACK }}
+        run: |
+          docker compose --env-file ../.env pull -q
+          docker compose --env-file ../.env up -d --remove-orphans
+          # Se o contentor não foi recriado, o reload aplica a configuração e as regras novas
+          for i in $(seq 1 20); do curl -fsS localhost:9090/-/ready >/dev/null && break; sleep 3; done
+          curl -fsS -X POST localhost:9090/-/reload
+
+      - name: Verificar
+        working-directory: ${{ env.STACK }}
+        run: |
+          docker compose --env-file ../.env ps
+          echo; echo "Targets do Prometheus (job · estado · erro):"
+          sleep 20   # dá tempo à primeira recolha
+          curl -fsS localhost:9090/api/v1/targets \
+            | jq -r '.data.activeTargets[] | "\(.labels.job)\t\(.health)\t\(.lastError)"' | tee targets.txt
+          echo; echo "Regras carregadas: $(curl -fsS localhost:9090/api/v1/rules | jq '[.data.groups[].rules[]] | length')"
+          curl -fsS localhost:9091/-/ready && echo " <- Pushgateway"
+          curl -fsS localhost:3000/api/health && echo " <- Grafana"
+          echo; docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}'
+          ! grep -v -P '\tup\t' targets.txt || { echo "::error::Há targets em baixo"; exit 1; }
+          rm -f targets.txt
+
+      # Só apaga imagens sem tag (as versões substituídas por um pull novo)
+      - name: Limpar imagens antigas
+        if: always()
+        run: docker image prune -f

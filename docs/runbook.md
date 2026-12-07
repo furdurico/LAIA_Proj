@@ -8,8 +8,8 @@ Como verificar, reiniciar, recuperar e preparar as duas VMs do projeto. As razõ
 | --- | --- | --- |
 | IP | 10.17.0.247 | 10.17.0.159 |
 | Recursos | 2 vCPU, 4 GiB RAM, 25 GB sistema + 25 GB `/data` | igual |
-| Serviços | MLflow :5000 + Postgres (`infra/vm1/compose.yaml`) | `serve-prod` :8000, `serve-staging` 127.0.0.1:8001 só durante o deploy (`infra/vm2/compose.yaml`) |
-| Projeto compose | `laia-vm1` | `laia-vm2` |
+| Serviços | MLflow :5000 + Postgres (`infra/vm1/compose.yaml`) | `serve-prod` :8000, `serve-staging` 127.0.0.1:8001 só durante o deploy (`infra/vm2/compose.yaml`); monitorização em 127.0.0.1: Prometheus :9090, Pushgateway :9091, Grafana :3000, node-exporter :9100 (`infra/vm2/monitoring/`, D11) |
+| Projeto compose | `laia-vm1` | `laia-vm2` (serving), `laia-mon` (monitorização) |
 | Runner GitHub | `vm1` (labels `vm1,train`), utilizador `ghrunner` | `vm2` (labels `vm2,deploy`), utilizador `ghrunner` |
 | Código | clone em `/srv/laia/repo` (deploy key só de leitura) | pasta do runner: `/home/ghrunner/actions-runner/_work/LAIA_Proj/LAIA_Proj` |
 | Dados e estado | `/srv/laia/data` (24 Parquet BTS 2022–2023, 13,6 M voos, 73 MB), `/srv/laia/backups` | `/srv/laia/state`, `/srv/laia/predictions/{prod,staging}`, `/srv/laia/labels` |
@@ -52,6 +52,41 @@ Verifica a saúde, 3 voos válidos, a robustez (valores nunca vistos, campos em 
 Resultado a 6 dez, modelo v1 (`git_sha` 8ca6c1e): **17/17**. Pedidos de 1000 voos com mediana de 0,64 s (mín. 0,57 s, máx. 2,35 s) e o contentor não reiniciou.
 
 ⚠️ Os pedidos do teste ficam no log de predições de produção e contam para o drift. Correr só quando for preciso, até a API ignorar os pedidos de teste.
+
+## Monitorização (VM2)
+
+Prometheus, Pushgateway, Grafana e node-exporter, todos presos ao `127.0.0.1` da VM2 (D11). Não abrem portas novas.
+
+```bash
+# do portátil: Grafana em http://localhost:3000 (admin + password do .env) e Prometheus em http://localhost:9090
+ssh -L 3000:localhost:3000 -L 9090:localhost:9090 admin@10.17.0.159
+```
+
+**Preparação única na VM2** (antes do primeiro `monitoring-stack`):
+
+```bash
+command -v rsync || sudo apt-get install -y rsync
+sudo install -d -o ghrunner -g ghrunner /srv/laia/monitoring
+sudo install -d -o 65534 -g 65534 /srv/laia/monitoring/pushgateway
+sudo -u ghrunner bash -c 'umask 077; printf "GRAFANA_ADMIN_PASSWORD=%s\n" "$(openssl rand -base64 18)" > /srv/laia/monitoring/.env'
+sudo cat /srv/laia/monitoring/.env    # guardar a password num gestor de passwords; não a colar no chat nem no Git
+```
+
+**Instalar ou atualizar:** Actions → `monitoring-stack` → Run workflow. Corre sozinho quando muda `infra/vm2/monitoring/` na main. Valida as regras com o `promtool`, copia a pasta para `/srv/laia/monitoring/stack`, faz `docker compose up -d` e `/-/reload`, e falha se algum target do Prometheus estiver em baixo.
+
+**Avaliação e alertas:** o workflow `monitor` corre a avaliação todos os dias às 06:30 UTC (ou à mão, tarefa `evaluate`) e verifica os alertas a cada 30 min (tarefa `alerts`). Um alerta `critical` ou `warning` abre uma issue `[alerta] <nome>` no GitHub, que se fecha sozinha quando o alerta acaba.
+
+```bash
+# na VM2
+docker compose -p laia-mon ps
+curl -s localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.health)"'   # api, node, prometheus, pushgateway: up
+curl -s localhost:9090/api/v1/alerts | jq '.data.alerts[] | {alert: .labels.alertname, state}'
+cat /srv/laia/state/eval.json | jq '{n_predictions, n_labeled, retrain, retrain_reasons}'
+# reiniciar a stack (sem mexer na API)
+cd /srv/laia/monitoring/stack && docker compose --env-file ../.env restart
+```
+
+A password do Grafana só é lida no primeiro arranque. Para a mudar depois: `docker exec -it laia-mon-grafana-1 grafana cli admin reset-admin-password <nova>`.
 
 ## Reiniciar serviços
 
@@ -319,4 +354,7 @@ Valores de referência a 30 nov, sem runs: MLflow 269 MiB / 512 MiB, Postgres 37
 | `bash: line 1: <token>: No such file or directory` no `config.sh` | O token foi colado com os `< >` do exemplo e o bash leu `<` como redirecionamento. Colar só o valor |
 | `404 (Not Found)` em `POST .../actions/runner-registration` | Token inválido: expirou (1 h) ou ficou colado ao argumento seguinte (falta o espaço antes de `--name`). Recarregar a página do GitHub para gerar outro |
 | Job do `pipeline` em "Waiting for a runner" e cancelado ao fim de 24 h | Nenhum runner com essas labels ligado. Ver `./svc.sh status` na VM e a página dos runners |
+| `monitoring-stack` falha em "Confirmar a preparação da VM2" | Falta a preparação única (pastas e `.env`); ver Monitorização |
+| Pushgateway reinicia em ciclo com `permission denied` em `/data/metrics` | `/srv/laia/monitoring/pushgateway` não pertence ao utilizador 65534: `sudo chown 65534:65534 /srv/laia/monitoring/pushgateway` |
+| Painéis do modelo vazios no Grafana | Normal antes da primeira avaliação; o macro-F1 só aparece quando há labels em `/srv/laia/labels` que se juntam às predições |
 | `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |

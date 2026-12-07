@@ -2,6 +2,20 @@
 
 Código em `src/monitoring/`. Corre na VM2 todos os dias (`monitor.yml`) e antes de cada promoção para produção (gate).
 
+## 0. Onde corre
+
+| Peça | Onde | Ficheiro |
+| --- | --- | --- |
+| Métricas da API (pedidos, latência, memória, `predictions_total`) | Prometheus da VM2, a cada 15 s | `infra/vm2/monitoring/prometheus/prometheus.yml` |
+| Avaliação diária (drift e desempenho) | runner `vm2`, 06:30 UTC → Pushgateway | `.github/workflows/monitor.yml` (tarefa `evaluate`) |
+| Regras de alerta | Prometheus da VM2 | `infra/vm2/monitoring/prometheus/alerts.yml` |
+| Alertas → issues `[alerta]` no GitHub | runner `vm2`, a cada 30 min | `.github/workflows/monitor.yml` (tarefa `alerts`) |
+| Dashboard | Grafana da VM2 (túnel SSH, porta 3000) | `infra/vm2/monitoring/grafana/dashboards/laia.json` |
+| Retreino | o `monitor.yml` lança o `pipeline` quando `retrain` é `true` | idem |
+
+A avaliação usa as predições dos últimos 7 dias (os ficheiros `YYYY-MM-DD.jsonl`) e a referência da versão que está em produção, guardada em `/srv/laia/state/reference-v<versão>.json`. Instalação e comandos: [runbook](runbook.md#monitorização-vm2); decisão: D11.
+
+
 ## 1. O que a API tem de guardar (log de predições)
 
 Cada registo classificado em produção é escrito em `/data/predictions` (volume `/srv/laia/predictions/prod` na VM2). Pode ser `.jsonl`, `.parquet` ou `.csv`, um ficheiro por dia ou por lote. Cada linha tem:

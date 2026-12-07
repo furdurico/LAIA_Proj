@@ -1,0 +1,33 @@
+# Prometheus da VM2 (D11). Tudo em localhost: os contentores correm com network_mode: host.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+# Caminho relativo a este ficheiro: funciona no contentor e no promtool do workflow
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  # API de produção (serve-prod): pedidos, latência, memória e predictions_total{class}.
+  # O staging (127.0.0.1:8001) só existe durante o deploy e não é recolhido.
+  - job_name: api
+    static_configs:
+      - targets: ["localhost:8000"]
+        labels:
+          env: production
+
+  # Métricas da avaliação diária (monitor.yml → src.monitoring.evaluate, job="model_eval").
+  # honor_labels: mantém o job e as labels que o script publicou.
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs:
+      - targets: ["localhost:9091"]
+
+  # Memória, CPU e disco da VM2
+  - job_name: node
+    static_configs:
+      - targets: ["localhost:9100"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

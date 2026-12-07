@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: laia
+    type: file
+    # Os dashboards vêm do Git: alterações feitas na UI não se guardam
+    allowUiUpdates: false
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards
