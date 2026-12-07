@@ -72,6 +72,14 @@ jobs:
           echo "Modelo em produção: v$V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
+      # O evaluate grava last_retrain_ts sempre que pede retreino, mesmo que ninguém o lance.
+      # Guarda-se o valor anterior para o repor quando o workflow não lança o pipeline.
+      - name: Guardar o cooldown anterior
+        id: before
+        run: |
+          P=$(jq -r '.last_retrain_ts // "null"' /srv/laia/state/eval.json 2>/dev/null || echo null)
+          echo "last_retrain_ts=$P" >> "$GITHUB_OUTPUT"
+
       - name: Avaliar e publicar no Pushgateway
         run: |
           docker run --rm --network host --memory 1g --cpus 1 \
@@ -117,6 +125,15 @@ jobs:
             "https://api.github.com/repos/${{ github.repository }}/actions/workflows/pipeline.yml/dispatches" \
             -d '{"ref":"main"}'
           echo "### Retreino lançado: Actions → pipeline" >> "$GITHUB_STEP_SUMMARY"
+
+      # Sem isto, uma avaliação à mão sem "retrain" bloqueava o retreino automático por 7 dias
+      - name: Repor o cooldown (retreino pedido mas não lançado)
+        if: steps.eval.outputs.retrain == 'true' && !(github.event_name == 'schedule' || inputs.retrain)
+        run: |
+          E=/srv/laia/state/eval.json
+          jq --argjson p '${{ steps.before.outputs.last_retrain_ts }}' \
+            '.last_retrain_ts = $p | .retrain_launched = false' "$E" > "$E.tmp" && mv "$E.tmp" "$E"
+          echo "- Retreino pedido mas não lançado (opção retrain desligada); cooldown reposto" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Limpar imagens de avaliação antigas
         if: always()

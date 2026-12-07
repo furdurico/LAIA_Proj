@@ -334,6 +334,14 @@ sudo systemctl daemon-reload && sudo systemctl enable --now laia-firewall
 
 Valores de referência a 30 nov, sem runs: MLflow 269 MiB / 512 MiB, Postgres 37 MiB / 256 MiB, primeiro backup 4 KB.
 
+Treino medido a 7 dez (`train.yml` da `feat/data-model-baseline`, features de ocupação, `configs/train.yaml`: 20% do treino e 50% da validação): **pico de 1,56 GiB de 2 GiB** no `docker stats` (de 3 em 3 s), CPU a 175–195% (os 2 vCPU), 8,5 min, swap da VM1 a 130 MiB. A A mediu ~1,8 GiB por outro método; o `docker stats` não conta a cache de ficheiros e pode falhar picos curtos. O limite `--memory 2g` mantém-se: sem `--memory-swap`, se passar dos 2 GB o contentor usa swap em vez de ser morto. Para medir de novo:
+
+```bash
+while true; do docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' | grep '2GiB'; sleep 3; done | tee ~/treino-memoria.log
+# no fim (Ctrl+C): as 3 medições mais altas
+sort -t$'\t' -k2 -h ~/treino-memoria.log | tail -3
+```
+
 **Numa VM em que o Docker já tem dados** (VM1, 23 nov), em vez dos passos 2 e 3: parar tudo (`sudo systemctl stop docker.socket docker containerd`), copiar com `sudo rsync -aHAX --numeric-ids /var/lib/docker/ /data/docker/` e o mesmo para `/var/lib/containerd/`, aplicar a configuração, arrancar, fazer reboot e só depois apagar as pastas antigas em `/var/lib`.
 
 ## Problemas conhecidos
@@ -356,5 +364,6 @@ Valores de referência a 30 nov, sem runs: MLflow 269 MiB / 512 MiB, Postgres 37
 | Job do `pipeline` em "Waiting for a runner" e cancelado ao fim de 24 h | Nenhum runner com essas labels ligado. Ver `./svc.sh status` na VM e a página dos runners |
 | `monitoring-stack` falha em "Confirmar a preparação da VM2" | Falta a preparação única (pastas e `.env`); ver Monitorização |
 | Pushgateway reinicia em ciclo com `permission denied` em `/data/metrics` | `/srv/laia/monitoring/pushgateway` não pertence ao utilizador 65534: `sudo chown 65534:65534 /srv/laia/monitoring/pushgateway` |
+| Issue `[alerta] FeatureDrift` aberta com PSI > 1 em `carrier`, `origin`, `dest`, `distance` (7 dez) | Os voos sintéticos do `check_endpoint` (10 rotas, 10 companhias) estão na janela de 7 dias. O alerta está certo, mas o drift não é real: não retreinar. Fecha-se sozinha quando esses ficheiros saem da janela |
 | Painéis do modelo vazios no Grafana | Normal antes da primeira avaliação; o macro-F1 só aparece quando há labels em `/srv/laia/labels` que se juntam às predições |
 | `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |
