@@ -1,0 +1,92 @@
+# Monitorização na VM2 (D11): Prometheus, Pushgateway, Grafana e node-exporter.
+#
+# Projeto separado do serving (laia-vm2): o deploy.sh nunca mexe nestes contentores
+# e um "docker compose up" aqui nunca recria a API.
+#
+# Todos em network_mode: host e presos ao 127.0.0.1: o Prometheus lê a API em
+# localhost:8000, o monitor.yml publica em localhost:9091 e nenhuma porta nova fica
+# aberta à rede (o ufw não protege portas publicadas pelo Docker; aqui não há nenhuma).
+# Do portátil: ssh -L 3000:localhost:3000 -L 9090:localhost:9090 admin@10.17.0.159
+#
+# Não se corre a partir do repositório: o workflow monitoring-stack.yml copia esta
+# pasta para /srv/laia/monitoring/stack e corre
+#   docker compose --env-file /srv/laia/monitoring/.env up -d
+# O .env (fora do Git) tem GRAFANA_ADMIN_PASSWORD. Ver docs/runbook.md, "Monitorização".
+#
+# Memória: 384 + 256 + 64 + 64 MB = 768 MB no máximo. A VM2 tinha 3,0 GiB disponíveis
+# a 7 dez, com a API (768 MB de limite) a correr; o staging (512 MB) só existe no deploy.
+name: laia-mon
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 384m
+    cpus: 0.5
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 15 dias chegam para o projeto; o limite de tamanho protege o disco
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB
+      - --web.listen-address=127.0.0.1:9090
+      # POST /-/reload: o workflow aplica regras novas sem reiniciar
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.1
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 64m
+    cpus: 0.25
+    command:
+      - --web.listen-address=127.0.0.1:9091
+      # As métricas da avaliação diária sobrevivem a um reinício
+      - --persistence.file=/data/metrics
+      - --persistence.interval=1m
+    volumes:
+      # Pasta criada com o dono 65534 (nobody, o utilizador da imagem); ver runbook
+      - /srv/laia/monitoring/pushgateway:/data
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    mem_limit: 64m
+    cpus: 0.25
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=127.0.0.1:9100
+    volumes:
+      - /:/host:ro,rslave
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SECURITY_ADMIN_USER: admin
+      # Só conta no primeiro arranque; depois fica na base de dados do Grafana
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?falta GRAFANA_ADMIN_PASSWORD no .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/laia.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  prometheus-data:
+  grafana-data:
