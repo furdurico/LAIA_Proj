@@ -21,6 +21,11 @@ from src.evaluation import classification_metrics
 from src.monitoring.io import read_labels
 
 
+def _fresh_src():
+    for k in [k for k in sys.modules if k == "src" or k.startswith("src.")]:
+        del sys.modules[k]
+
+
 def _version(client, name, alias):
     try:
         return client.get_model_version_by_alias(name, alias)
@@ -51,7 +56,7 @@ def check(a):
         sys.exit(f"Não há versão com o alias {a.candidate}")
     champ_v = _version(client, a.name, a.champion)
 
-    data, _ = read_labels(a.data, since=a.since)
+    data, _ = read_labels(a.data, since=a.since, max_rows=a.max_rows)
     if a.max_rows and len(data) > a.max_rows:
         data = data.sample(a.max_rows, random_state=42)
     if data.empty:
@@ -59,6 +64,7 @@ def check(a):
     X, y = data.drop(columns="label"), data["label"]
 
     def score(v):
+        _fresh_src()
         model = mlflow.pyfunc.load_model(f"models:/{a.name}/{v.version}")
         return classification_metrics(y, model.predict(X))
 
