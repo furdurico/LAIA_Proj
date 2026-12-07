@@ -38,6 +38,21 @@ cat /srv/laia/state/production.image         # imagem em produção
 
 Do portátil, a UI do MLflow vê-se por túnel: `ssh -L 5000:localhost:5000 <user>@10.17.0.247` e abrir http://localhost:5000.
 
+## Testar o endpoint de produção
+
+Do portátil, na rede do DEI ou com a VPN da UC (só usa a biblioteca padrão do Python):
+
+```bash
+python3 scripts/check_endpoint.py                          # http://10.17.0.159:8000
+python3 scripts/check_endpoint.py --batch 1000 --repeats 20
+```
+
+Verifica a saúde, 3 voos válidos, a robustez (valores nunca vistos, campos em falta, colunas extra, um registo mau no lote → 200; corpo inválido → 422), a carga (pedidos de 1000 voos) e o `/metrics` no fim. Sai com 1 se alguma verificação falhar.
+
+Resultado a 6 dez, modelo v1 (`git_sha` 8ca6c1e): **17/17**. Pedidos de 1000 voos com mediana de 0,64 s (mín. 0,57 s, máx. 2,35 s) e o contentor não reiniciou.
+
+⚠️ Os pedidos do teste ficam no log de predições de produção e contam para o drift. Correr só quando for preciso, até a API ignorar os pedidos de teste.
+
 ## Reiniciar serviços
 
 ```bash
@@ -189,7 +204,7 @@ sudo -u ghrunner -H bash -c 'cd ~/actions-runner && ./config.sh remove --token <
 # depois, o passo 2
 ```
 
-Teste: Actions → `runner-check` → Run workflow; os dois jobs ficam verdes. Um job parado em "Waiting for a runner" quer dizer que o runner dessa VM não está ligado.
+Os dois runners foram registados a 5 dez e a primeira execução do `pipeline` (workflow_dispatch, 13:55) correu de ponta a ponta: treino na VM1, staging, gate e produção na VM2. Um job parado em "Waiting for a runner" quer dizer que o runner dessa VM não está ligado; ao fim de 24 h o GitHub cancela-o (foi o que aconteceu ao `pipeline` de 3 dez, antes do registo).
 
 ## Libertar disco
 
@@ -301,4 +316,7 @@ Valores de referência a 30 nov, sem runs: MLflow 269 MiB / 512 MiB, Postgres 37
 | As duas VMs têm o mesmo prompt (`admin@ubuntu24`) | Confirmar sempre com `hostname -I` (`10.17.0.247` é a VM1, `10.17.0.159` a VM2) |
 | `curl -sI https://transtats.bts.gov` dá `404` | Normal: a raiz do site não existe. O script usa `/PREZIP/...zip`, que dá `200` |
 | Os Parquet BTS ocupam 73 MB e não 1–2 GB | Só 12 colunas, tipos compactos e compressão zstd. Confirmar com a contagem de linhas (ver Dados BTS) |
+| `bash: line 1: <token>: No such file or directory` no `config.sh` | O token foi colado com os `< >` do exemplo e o bash leu `<` como redirecionamento. Colar só o valor |
+| `404 (Not Found)` em `POST .../actions/runner-registration` | Token inválido: expirou (1 h) ou ficou colado ao argumento seguinte (falta o espaço antes de `--name`). Recarregar a página do GitHub para gerar outro |
+| Job do `pipeline` em "Waiting for a runner" e cancelado ao fim de 24 h | Nenhum runner com essas labels ligado. Ver `./svc.sh status` na VM e a página dos runners |
 | `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |
