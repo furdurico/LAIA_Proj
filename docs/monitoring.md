@@ -61,14 +61,14 @@ A distribuição de referência é calculada no treino e guardada no run do mode
 
 ### Métricas publicadas (Pushgateway, `job="model_eval"`)
 
-`model_macro_f1{scope="global"}`, `model_f1{class}`, `model_macro_f1_by_carrier{carrier}`, `model_macro_f1_by_origin{origin}`, `model_eval_samples_by_carrier{carrier}`, `model_eval_samples_by_origin{origin}`, `model_eval_samples`, `feature_psi{feature}`, `prediction_psi`, `labels_last_update_timestamp_seconds`, `model_eval_last_run_timestamp_seconds`.
+`model_macro_f1{scope="global"}`, `model_f1{class}`, `model_macro_f1_by_carrier{carrier}`, `model_macro_f1_by_origin{origin}`, `model_eval_samples_by_carrier{carrier}`, `model_eval_samples_by_origin{origin}`, `model_eval_samples`, `model_eval_predictions`, `feature_psi{feature}`, `prediction_psi`, `labels_last_update_timestamp_seconds`, `model_eval_last_run_timestamp_seconds`.
 
 ### Decisão de retreino (`retrain` no `eval.json`)
 
 Há retreino quando acontece pelo menos uma destas condições:
 
 - o macro-F1 global fica mais de 0,05 abaixo do macro-F1 de validação do modelo;
-- o PSI de alguma feature passa de 0,25.
+- o PSI de alguma feature passa de 0,25, com duas exceções: o drift só é avaliado com pelo menos 5000 predições na janela (`--min-drift-predictions`), e as features sazonais `month` e `holiday_dist` não contam. O leaderboard envia os voos por ordem temporal, e uma janela de poucos dias tem sempre PSI alto no mês, nas horas e na distância aos feriados face aos 18 meses de treino. A 8 dez, um único pedido live (1000 voos) deu PSI 8,4 no `month` sem haver drift real. Estas features continuam a ser publicadas e aparecem no Grafana. O alerta FeatureDrift (e o PredictionDrift) usa as mesmas regras.
 
 Há no máximo um retreino a cada 7 dias (`--cooldown-days`), para uma ronda com drift não disparar treinos em cadeia. Os subgrupos degradados (macro-F1 0,10 abaixo do global, com pelo menos 200 voos) aparecem em `degraded_groups` e geram alerta, mas sozinhos não disparam retreino. Uma companhia pode piorar por razões que um retreino com os mesmos dados não resolve.
 

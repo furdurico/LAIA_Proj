@@ -101,6 +101,23 @@ def test_decide_retrain_on_drift_only():
     assert retrain and "carrier" in reasons[0]
 
 
+def test_seasonal_features_never_count_as_drift():
+    # uma janela de poucos dias tem sempre PSI alto no mês e na distância a feriados (8 dez)
+    res = {"n_predictions": 20000, "feature_psi": {"month": 8.4, "holiday_dist": 3.0}}
+    retrain, reasons, _ = ev.decide_retrain(
+        res, {}, 0.05, 0.25, None, 7, min_drift_predictions=5000
+    )
+    assert not retrain and reasons == []
+
+
+def test_drift_needs_enough_predictions():
+    # um só pedido do leaderboard (1000 voos) é uma fatia de horas de um dia
+    res = {"n_predictions": 1000, "feature_psi": {"dep_hour": 2.0, "carrier": 0.4}}
+    assert ev.drifted_features(res, 0.25, min_drift_predictions=5000) == []
+    res["n_predictions"] = 6000
+    assert ev.drifted_features(res, 0.25, min_drift_predictions=5000) == ["dep_hour", "carrier"]
+
+
 def test_promotion_gate_rules():
     champ = {"macro_f1": 0.50, "f1_severe_delay": 0.40}
     assert gate({"macro_f1": 0.497, "f1_severe_delay": 0.39}, champ)[0]

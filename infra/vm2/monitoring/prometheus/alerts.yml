@@ -58,15 +58,22 @@ groups:
 
   - name: modelo
     rules:
+      # Sem as features sazonais e só com >= 5000 predições, como o src.monitoring.evaluate
+      # (SEASONAL_FEATURES, MIN_DRIFT_PREDICTIONS): o leaderboard envia os voos por ordem
+      # temporal e uma janela curta tem sempre PSI alto no mês e nas horas (8 dez).
       - alert: FeatureDrift
-        expr: feature_psi{job="model_eval"} > 0.25
+        expr: |
+          feature_psi{job="model_eval", feature!~"month|holiday_dist"} > 0.25
+            and on() model_eval_predictions{job="model_eval"} >= 5000
         labels:
           severity: warning
         annotations:
           summary: "Drift forte na feature {{ $labels.feature }} (PSI {{ $value | printf \"%.2f\" }} > 0,25)."
 
       - alert: PredictionDrift
-        expr: prediction_psi{job="model_eval"} > 0.25
+        expr: |
+          prediction_psi{job="model_eval"} > 0.25
+            and on() model_eval_predictions{job="model_eval"} >= 5000
         labels:
           severity: warning
         annotations:
