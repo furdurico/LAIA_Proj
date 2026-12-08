@@ -1,0 +1,11 @@
+[Unit]
+Description=LAIA: avaliação diária do modelo em produção, 06:17 UTC (D12)
+
+[Timer]
+OnCalendar=*-*-* 06:17:00 UTC
+# Se a VM estiver desligada às 06:17, corre quando voltar a ligar
+Persistent=true
+Unit=laia-monitor@evaluate.service
+
+[Install]
+WantedBy=timers.target

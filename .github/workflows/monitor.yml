@@ -6,6 +6,10 @@
 #   alerts    a cada 30 min (:07 e :37): lê os alertas do Prometheus e abre uma issue "[alerta] <nome>"
 #             por cada alerta critical/warning a disparar; fecha-a quando o alerta acaba.
 #
+# Quem lança o monitor são os timers systemd da VM2 (infra/vm2/monitor-timer, D12), por
+# workflow_dispatch: as crons abaixo ficam só como reserva, porque o GitHub não as corre
+# de forma fiável neste repo.
+#
 # Horas fora de :00 e :30, as mais carregadas no GitHub, e as duas crons nunca coincidem:
 # a 7 dez, às 06:30, as duas coincidiam, o GitHub criou um só run (o de alerts) e a
 # avaliação não correu.

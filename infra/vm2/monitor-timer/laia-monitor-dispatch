@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Lança o workflow "monitor" no GitHub Actions (D12). Corre na VM2 pelos timers systemd
+# laia-monitor-alerts.timer e laia-monitor-evaluate.timer, porque as crons do GitHub
+# (schedule) não correm de forma fiável neste repo.
+#
+# Uso: laia-monitor-dispatch alerts|evaluate
+#
+# O token (fine-grained, só "Actions: read and write" no LAIA_Proj) fica em
+# /etc/laia/github-dispatch.token (dono ghrunner, modo 600). Nunca vai para o Git.
+set -euo pipefail
+
+TASK=${1:?uso: laia-monitor-dispatch alerts|evaluate}
+TOKEN_FILE=${TOKEN_FILE:-/etc/laia/github-dispatch.token}
+REPO=${REPO:-furdurico/LAIA_Proj}
+URL="https://api.github.com/repos/$REPO/actions/workflows/monitor.yml/dispatches"
+
+case "$TASK" in
+  alerts) INPUTS='{"task":"alerts"}' ;;
+  # retrain=true: o mesmo comportamento que a cron tinha (o cooldown de 7 dias mantém-se)
+  evaluate) INPUTS='{"task":"evaluate","days":"7","retrain":"true"}' ;;
+  *) echo "tarefa inválida: $TASK (usar alerts ou evaluate)" >&2; exit 2 ;;
+esac
+
+if [ ! -r "$TOKEN_FILE" ]; then
+  echo "não consigo ler $TOKEN_FILE" >&2
+  exit 1
+fi
+
+# O token vai num cabeçalho lido de um descritor, para não aparecer na lista de processos.
+# Três tentativas: a API às vezes responde 500 por momentos (visto a 8 dez).
+for attempt in 1 2 3; do
+  out=$(curl -sS -m 30 -w '\n%{http_code}' -X POST "$URL" \
+    -H @<(printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' < "$TOKEN_FILE")") \
+    -H 'Accept: application/vnd.github+json' \
+    -H 'X-GitHub-Api-Version: 2022-11-28' \
+    -d "{\"ref\":\"main\",\"inputs\":$INPUTS}") || out=$'\n000'
+  code=${out##*$'\n'}
+  if [ "$code" = 204 ]; then
+    echo "monitor ($TASK) lançado"
+    exit 0
+  fi
+  echo "tentativa $attempt: HTTP $code ${out%$'\n'*}" >&2
+  case "$code" in 401|403|404|422) exit 1 ;; esac  # token ou pedido errado: repetir não ajuda
+  sleep $((attempt * 20))
+done
+exit 1

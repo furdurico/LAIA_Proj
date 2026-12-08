@@ -1,0 +1,9 @@
+[Unit]
+Description=LAIA: alertas do Prometheus → issues, a cada 30 min (D12)
+
+[Timer]
+OnCalendar=*-*-* *:07,37:00 UTC
+Unit=laia-monitor@alerts.service
+
+[Install]
+WantedBy=timers.target
