@@ -1,18 +1,22 @@
 # Monitorização do modelo em produção (docs/monitoring.md), no runner da VM2.
 #
-#   evaluate  todos os dias às 06:30 UTC: src.monitoring.evaluate sobre as predições dos
+#   evaluate  todos os dias às 06:17 UTC: src.monitoring.evaluate sobre as predições dos
 #             últimos dias e as labels em /srv/laia/labels → métricas no Pushgateway e
 #             /srv/laia/state/eval.json. Se pedir retreino, lança o pipeline.
-#   alerts    a cada 30 min: lê os alertas do Prometheus e abre uma issue "[alerta] <nome>"
+#   alerts    a cada 30 min (:07 e :37): lê os alertas do Prometheus e abre uma issue "[alerta] <nome>"
 #             por cada alerta critical/warning a disparar; fecha-a quando o alerta acaba.
+#
+# Horas fora de :00 e :30, as mais carregadas no GitHub, e as duas crons nunca coincidem:
+# a 7 dez, às 06:30, as duas coincidiam, o GitHub criou um só run (o de alerts) e a
+# avaliação não correu.
 #
 # À mão: Actions → monitor → Run workflow (escolher a tarefa).
 name: monitor
 
 on:
   schedule:
-    - cron: "30 6 * * *"
-    - cron: "*/30 * * * *"
+    - cron: "17 6 * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       task:
@@ -36,7 +40,7 @@ permissions:
 
 jobs:
   evaluate:
-    if: github.event.schedule == '30 6 * * *' || inputs.task == 'evaluate'
+    if: github.event.schedule == '17 6 * * *' || inputs.task == 'evaluate'
     runs-on: [self-hosted, vm2]
     timeout-minutes: 30
     concurrency:
@@ -141,7 +145,7 @@ jobs:
           docker images laia-monitor --format '{{.Repository}}:{{.Tag}}' | tail -n +3 | xargs -r docker rmi || true
 
   alerts:
-    if: github.event.schedule == '*/30 * * * *' || inputs.task == 'alerts'
+    if: github.event.schedule == '7,37 * * * *' || inputs.task == 'alerts'
     runs-on: [self-hosted, vm2]
     timeout-minutes: 5
     concurrency:
