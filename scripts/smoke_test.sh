@@ -16,7 +16,9 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-OUT=$(curl -fsS -X POST "$URL/classify" -H 'Content-Type: application/json' -d @"$PAYLOAD")
+# X-Smoke-Test: a API responde normalmente, mas não regista nem conta este pedido
+OUT=$(curl -fsS -X POST "$URL/classify" -H 'Content-Type: application/json' \
+  -H 'X-Smoke-Test: deploy' -d @"$PAYLOAD")
 echo "$OUT"
 
 echo "$OUT" | python3 -c '
