@@ -1,6 +1,6 @@
 # Serving na VM2 (D8): dois contentores com a mesma imagem de serving.
 #   serve-staging (:8001) recebe primeiro cada imagem nova e passa o smoke test;
-#   serve-prod    (:8000) recebe depois exatamente a mesma imagem (sem novo build).
+#   serve-prod    (:8080 e :8000) recebe depois exatamente a mesma imagem (sem novo build).
 #
 # As imagens não se escrevem aqui: o scripts/deploy.sh lê-as de /srv/laia/state/*.image
 # e passa-as nas variáveis SERVE_IMAGE_STAGING e SERVE_IMAGE_PROD.
@@ -25,8 +25,10 @@ services:
     # Orçamento de 20 nov: 768 MB e 1 CPU, 1 worker do uvicorn
     mem_limit: 768m
     cpus: 1
-    # Endpoint avaliado pelo docente: aberto à rede do DEI
-    ports: ["8000:8000"]
+    # 8080: a porta do leaderboard do docente (a 8000 está bloqueada a partir de fora das
+    # VMs 10.17.0.x). Endpoint registado: http://10.17.0.159:8080/classify
+    # 8000: a mesma API para o Prometheus, o monitor.yml, o deploy.sh e o check_endpoint (VPN)
+    ports: ["8080:8000", "8000:8000"]
     environment:
       DEPLOY_ENV: production
     volumes:
