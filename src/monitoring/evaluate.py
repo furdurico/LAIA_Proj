@@ -11,6 +11,12 @@
 
 `retrain` = queda global de macro-F1 > f1_drop face à validação, ou PSI > psi_threshold em
 alguma feature; no máximo um retreino a cada `cooldown_days`.
+
+O drift só conta com pelo menos `min_drift_predictions` predições e fora das features
+sazonais (SEASONAL_FEATURES). O leaderboard envia os voos por ordem temporal: uma janela de
+poucos dias tem um ou dois meses e nenhuma distância a feriados parecida com a dos 18 meses
+de treino, por isso o PSI destas features é sempre alto sem haver drift. Continuam a ser
+calculadas e publicadas (Grafana), mas não pedem retreino nem disparam o FeatureDrift.
 """
 
 import argparse
@@ -27,6 +33,9 @@ from src.monitoring.io import join_predictions_labels, read_labels, read_predict
 
 GROUPS = {"carrier": "OP_UNIQUE_CARRIER", "origin": "ORIGIN"}
 DAY = 86400
+# Mesmos valores no alerta FeatureDrift (infra/vm2/monitoring/prometheus/alerts.yml)
+SEASONAL_FEATURES = ("month", "holiday_dist")
+MIN_DRIFT_PREDICTIONS = 5000  # ~5 pedidos do leaderboard; um pedido é uma fatia de horas
 
 
 def load_reference(path, model_name, alias):
@@ -70,8 +79,24 @@ def evaluate(preds, labels, reference, min_samples=200, featurizer=None):
     return res
 
 
+def drifted_features(res, psi_threshold, min_drift_predictions=0, seasonal=SEASONAL_FEATURES):
+    """Features com PSI acima do limiar que contam para o drift (ver docstring do módulo)."""
+    if res.get("n_predictions", 0) < min_drift_predictions:
+        return []
+    return [
+        f for f, v in res.get("feature_psi", {}).items() if v > psi_threshold and f not in seasonal
+    ]
+
+
 def decide_retrain(
-    res, reference, f1_drop, psi_threshold, last_retrain_ts, cooldown_days, now=None
+    res,
+    reference,
+    f1_drop,
+    psi_threshold,
+    last_retrain_ts,
+    cooldown_days,
+    now=None,
+    min_drift_predictions=0,
 ):
     now = now or time.time()
     reasons = []
@@ -80,7 +105,7 @@ def decide_retrain(
         reasons.append(
             f"macro-F1 {res['global']['macro_f1']:.3f} < validação {val_f1:.3f} " f"- {f1_drop}"
         )
-    drifted = [f for f, v in res.get("feature_psi", {}).items() if v > psi_threshold]
+    drifted = drifted_features(res, psi_threshold, min_drift_predictions)
     if drifted:
         reasons.append(f"PSI > {psi_threshold} em {', '.join(drifted)}")
     cooling = last_retrain_ts is not None and now - last_retrain_ts < cooldown_days * DAY
@@ -106,6 +131,9 @@ def push_metrics(res, gateway, labels_ts):
         res.get("prediction_psi") or 0
     )
     Gauge("model_eval_samples", "voos com label avaliados", registry=reg).set(res["n_labeled"])
+    Gauge("model_eval_predictions", "predições na janela avaliada", registry=reg).set(
+        res["n_predictions"]
+    )
     if labels_ts:
         Gauge(
             "labels_last_update_timestamp_seconds", "última atualização das labels", registry=reg
@@ -141,6 +169,7 @@ def main(argv=None):
     ap.add_argument("--min-samples", type=int, default=200)
     ap.add_argument("--f1-drop", type=float, default=0.05)
     ap.add_argument("--psi-threshold", type=float, default=0.25)
+    ap.add_argument("--min-drift-predictions", type=int, default=MIN_DRIFT_PREDICTIONS)
     ap.add_argument("--cooldown-days", type=float, default=7)
     a = ap.parse_args(argv)
 
@@ -155,7 +184,13 @@ def main(argv=None):
     prev = json.loads(out.read_text()) if out.exists() else {}
     last = prev.get("last_retrain_ts")
     retrain, reasons, cooling = decide_retrain(
-        res, reference, a.f1_drop, a.psi_threshold, last, a.cooldown_days
+        res,
+        reference,
+        a.f1_drop,
+        a.psi_threshold,
+        last,
+        a.cooldown_days,
+        min_drift_predictions=a.min_drift_predictions,
     )
     now = time.time()
     res.update(
@@ -165,6 +200,7 @@ def main(argv=None):
             "retrain": retrain,
             "retrain_reasons": reasons,
             "retrain_blocked_by_cooldown": cooling and bool(reasons),
+            "drift_evaluated": res["n_predictions"] >= a.min_drift_predictions,
             "last_retrain_ts": now if retrain else last,
         }
     )
