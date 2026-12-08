@@ -5,6 +5,7 @@ Tem de correr dentro da rede do DEI (ou com a VPN da UC), porque a VM2 só é ac
 
     python scripts/check_endpoint.py                      # VM2, porta 8000
     python scripts/check_endpoint.py http://localhost:8000 --batch 1000 --repeats 5
+    python scripts/check_endpoint.py http://10.17.0.159:8080   # a porta da leaderboard
 
 Sai com código 1 se alguma verificação falhar.
 """
@@ -48,6 +49,8 @@ def request(base, path, body=None, raw=None, timeout=120):
     """Devolve (status, corpo como texto, segundos)."""
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
     req = urllib.request.Request(base + path, data=data, method="POST" if data else "GET")
+    # Not logged nor counted by the API, so these tests never reach the monitoring
+    req.add_header("X-Smoke-Test", "check_endpoint")
     if data is not None:
         req.add_header("Content-Type", "application/json")
     start = time.perf_counter()
@@ -156,6 +159,10 @@ def main():
     check("/health continua 200 (o contentor não reiniciou)", status == 200)
     status, text, _ = request(base, "/metrics", timeout=10)
     check("/metrics tem predictions_total", status == 200 and "predictions_total" in text)
+    status, text, _ = request(
+        base, "/labels", {"request_id": "check-endpoint", "mode": "sandbox", "labels": []}
+    )
+    check("/labels existe e responde 200", status == 200, text[:100])
 
     passed = sum(results)
     print(f"\n{passed}/{len(results)} verificações passaram.")

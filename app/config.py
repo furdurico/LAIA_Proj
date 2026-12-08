@@ -4,6 +4,7 @@ from pathlib import Path
 DEFAULT_MAX_BATCH_SIZE = 10_000
 DEFAULT_MODEL_PATH = "/app/model"
 DEFAULT_PREDICTIONS_DIR = "/data/predictions"
+DEFAULT_LABELS_DIR = "/data/labels"
 
 
 def max_batch_size() -> int:
@@ -45,6 +46,14 @@ def allow_fake_model() -> bool:
 def predictions_dir() -> Path:
     """Where the prediction log is written (env PREDICTIONS_DIR, a volume on VM2)."""
     return Path(os.environ.get("PREDICTIONS_DIR") or DEFAULT_PREDICTIONS_DIR)
+
+
+def labels_dir() -> Path:
+    """Where labels of live requests are written (env LABELS_DIR, /srv/laia/labels on VM2).
+
+    The folder the monitoring reads (src.monitoring.evaluate --labels).
+    """
+    return Path(os.environ.get("LABELS_DIR") or DEFAULT_LABELS_DIR)
 
 
 def git_sha() -> str:

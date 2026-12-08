@@ -78,6 +78,9 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 | Tamanho do lote | `MAX_BATCH_SIZE` (por omissão 10 000); tem de aguentar 1000 registos num pedido dentro dos limites de recursos | ✅ / teste de carga a 27 nov |
 | `GET /metrics` | Formato Prometheus (`prometheus-fastapi-instrumentator`) + contador `predictions_total{class="..."}` | ✅ |
 | Log de predições | Escrito em `/data/predictions` (volume da VM2), um `.jsonl` por dia (UTC). Se a pasta não existir ou a escrita falhar, a API regista um aviso e responde na mesma | ✅ |
+| `request_id` e `mode` (leaderboard) | Opcionais no `/classify`. Vão para o log de predições; `mode: "sandbox"` vai para `/data/predictions/sandbox/` e não conta no `predictions_total`, por isso fica fora da monitorização | ✅ |
+| `POST /labels` | Recebe `request_id`, `mode`, `labels` e `outcomes` da leaderboard. Junta-os ao pedido guardado em `/data/predictions/pending/` e escreve as labels em `/data/labels` (volume `/srv/laia/labels`, o que o `evaluate` lê; o sandbox vai para `/data/predictions/sandbox/labels/`). Responde `200`; `503` se não conseguir gravar, para a leaderboard voltar a tentar. Métricas `labels_received_total{mode,status}` e `labels_batch_macro_f1{mode}` | ✅ (falta o volume na VM2) |
+| Pedidos de teste | Com o cabeçalho `X-Smoke-Test`, a API responde mas não regista nem conta o pedido (`smoke_test.sh` e `check_endpoint.py` usam-no) | ✅ |
 | Pedido de exemplo | `tests/fixtures/sample_request.json`, usado pelo `scripts/smoke_test.sh` no CI e no deploy | ✅ |
 | Modelo falso | `scripts/make_dummy_model.py model/`: cria um pyfunc trivial **com a mesma signature** do modelo real, para o CI construir e testar a imagem sem treino | ✅ |
 | Recursos | `serve-prod`: 768 MB, 1 CPU; `serve-staging`: 512 MB, 0,5 CPU (só ligado durante o deploy) | — |

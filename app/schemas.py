@@ -39,10 +39,27 @@ def clean_instance(raw: Any) -> dict[str, Any]:
     return {col: _coerce(kind, record.get(col)) for col, kind in INPUT_COLUMNS.items()}
 
 
+def _as_text(v: Any) -> str | None:
+    """request_id / mode: kept as text; any type is accepted, never a reason for a 422."""
+    if v is None or isinstance(v, (dict, list)):
+        return None
+    text = str(v).strip()
+    return text or None
+
+
 class ClassifyRequest(BaseModel):
     # Items are intentionally untyped: a bad record must not reject the batch.
     # Structure (list, non-empty, max size) is checked; contents are cleaned.
     instances: list[Any]
+    # Sent by the leaderboard: the id its labels come back with (POST /labels), and
+    # "live" or "sandbox" (sandbox traffic stays out of the live monitoring). Both optional.
+    request_id: Any = None
+    mode: Any = None
+
+    @field_validator("request_id", "mode")
+    @classmethod
+    def text_or_none(cls, v: Any) -> str | None:
+        return _as_text(v)
 
     @field_validator("instances")
     @classmethod
@@ -64,3 +81,17 @@ class ClassifyRequest(BaseModel):
 
 class ClassifyResponse(BaseModel):
     classifications: list[str]
+
+
+class LabelsRequest(BaseModel):
+    """POST /labels from the leaderboard: true labels of an earlier /classify request."""
+
+    request_id: Any = None
+    mode: Any = None
+    labels: list[Any]
+    outcomes: list[Any] | None = None
+
+    @field_validator("request_id", "mode")
+    @classmethod
+    def text_or_none(cls, v: Any) -> str | None:
+        return _as_text(v)

@@ -35,7 +35,9 @@ Exemplo de uma linha `.jsonl`:
 
 ## 2. Labels
 
-As labels de cada ronda vão para `/srv/laia/labels/` (CSV ou Parquet com as colunas BTS e `ARR_DELAY`). Os voos cancelados ou desviados são excluídos, e a classe calcula-se com os mesmos limites do treino (`src.config.delay_to_label`).
+A leaderboard envia as labels para o `POST /labels` da API, com o `request_id` do pedido. A API junta-as às colunas e à predição desse pedido e escreve-as em `/srv/laia/labels/` (`YYYY-MM-DD.jsonl`, com `label`, `ARR_DELAY`, `prediction`, `request_id`, `mode` e `idx`). O tráfego `sandbox` (janeiro de 2024) fica em `/srv/laia/predictions/prod/sandbox/`, fora da avaliação.
+
+Labels de outras origens também podem ir para `/srv/laia/labels/` (CSV ou Parquet com as colunas BTS e `ARR_DELAY`). Os voos cancelados ou desviados são excluídos, e a classe calcula-se com os mesmos limites do treino (`src.config.delay_to_label`).
 
 As predições juntam-se às labels pelo voo programado: `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST` e `CRS_DEP_TIME`. O número do voo não entra porque a API não o recebe. Se dois voos partilharem a mesma chave, são descartados em vez de arriscar juntar a label errada.
 
