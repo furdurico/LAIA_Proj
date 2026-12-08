@@ -33,6 +33,9 @@ services:
       DEPLOY_ENV: production
     volumes:
       - /srv/laia/predictions/prod:/data/predictions
+      # Labels live do POST /labels (leaderboard), lidas pela avaliação diária (monitor.yml).
+      # A pasta tem de pertencer ao utilizador da imagem: sudo chown -R 10001:10001 /srv/laia/labels
+      - /srv/laia/labels:/data/labels
     healthcheck: *healthcheck
 
   serve-staging:
