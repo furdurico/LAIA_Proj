@@ -1,0 +1,13 @@
+[Unit]
+Description=LAIA: lançar o workflow monitor (%i) no GitHub Actions
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ghrunner
+ExecStart=/usr/local/bin/laia-monitor-dispatch %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

@@ -75,7 +75,7 @@ sudo cat /srv/laia/monitoring/.env    # guardar a password num gestor de passwor
 
 **Instalar ou atualizar:** Actions → `monitoring-stack` → Run workflow. Corre sozinho quando muda `infra/vm2/monitoring/` na main. Valida as regras com o `promtool`, copia a pasta para `/srv/laia/monitoring/stack`, faz `docker compose up -d` e `/-/reload`, e falha se algum target do Prometheus estiver em baixo.
 
-**Avaliação e alertas:** o workflow `monitor` corre a avaliação todos os dias às 06:17 UTC (ou à mão, tarefa `evaluate`) e verifica os alertas a cada 30 min, aos minutos 07 e 37 (tarefa `alerts`). Um alerta `critical` ou `warning` abre uma issue `[alerta] <nome>` no GitHub, que se fecha sozinha quando o alerta acaba.
+**Avaliação e alertas:** o workflow `monitor`, lançado pelos timers da VM2 (ver abaixo), corre a avaliação todos os dias às 06:17 UTC (ou à mão, tarefa `evaluate`) e verifica os alertas a cada 30 min, aos minutos 07 e 37 (tarefa `alerts`). Um alerta `critical` ou `warning` abre uma issue `[alerta] <nome>` no GitHub, que se fecha sozinha quando o alerta acaba.
 
 ```bash
 # na VM2
@@ -86,6 +86,28 @@ cat /srv/laia/state/eval.json | jq '{n_predictions, n_labeled, retrain, retrain_
 # reiniciar a stack (sem mexer na API)
 cd /srv/laia/monitoring/stack && docker compose --env-file ../.env restart
 ```
+
+**Timers do monitor (D12).** Quem lança o `monitor` são dois timers `systemd` na VM2, porque as crons do GitHub não correm de forma fiável. Instalação única, depois de o token existir:
+
+```bash
+# no Mac, na pasta do projeto: copiar os ficheiros para a VM2
+scp -r infra/vm2/monitor-timer admin@10.17.0.159:/tmp/
+
+# na VM2
+cd /tmp/monitor-timer
+sudo install -m 755 laia-monitor-dispatch /usr/local/bin/
+sudo install -m 644 laia-monitor@.service laia-monitor-alerts.timer laia-monitor-evaluate.timer /etc/systemd/system/
+sudo install -d -m 755 /etc/laia
+sudo install -m 600 -o ghrunner -g ghrunner /dev/null /etc/laia/github-dispatch.token
+sudo nano /etc/laia/github-dispatch.token        # colar o token (só o valor, sem espaços), gravar e sair
+sudo systemctl daemon-reload
+sudo systemctl start laia-monitor@alerts.service # teste: tem de aparecer um run "monitor" no Actions
+journalctl -u laia-monitor@alerts.service -n 5   # "monitor (alerts) lançado"
+sudo systemctl enable --now laia-monitor-alerts.timer laia-monitor-evaluate.timer
+systemctl list-timers 'laia-*'                   # próximas execuções
+```
+
+Renovar o token: gerar outro com as mesmas permissões, repetir o `sudo nano` e correr de novo o teste. Desligar: `sudo systemctl disable --now laia-monitor-alerts.timer laia-monitor-evaluate.timer`.
 
 A password do Grafana só é lida no primeiro arranque. Para a mudar depois: `docker exec -it laia-mon-grafana-1 grafana cli admin reset-admin-password <nova>`.
 
@@ -373,4 +395,5 @@ sort -t$'\t' -k2 -h ~/treino-memoria.log | tail -3
 | O leaderboard não chega ao endpoint ("Connection error"), mas o `check_endpoint` pela VPN funciona (8 dez) | A porta 8000 está bloqueada a partir de fora das VMs 10.17.0.x. O `serve-prod` publica também a 8080 (`"8080:8000"`), que é a registada. Confirmar com `sudo tcpdump -ni any tcp port 8080 and host 193.137.203.131` |
 | Uma alteração só em `app/` (API) não chega à produção depois do merge | O `pipeline` só corre com mudanças em `src/`, `configs/`, `docker/` ou `requirements.txt`. Lançar à mão o `deploy` com `target=staging` (e `model_version` = versão em produção) e depois `target=production` |
 | `POST /labels` live responde 503 (`directory /data/labels does not exist` ou `Permission denied`) | Falta a montagem `/srv/laia/labels:/data/labels` no `serve-prod` ou a pasta não pertence ao 10001: `sudo chown -R 10001:10001 /srv/laia/labels` e voltar a fazer o deploy de produção |
+| `laia-monitor@alerts.service` falha com `HTTP 401` ou `403` | Token expirado, mal colado (com espaços ou `< >`) ou sem `Actions: read and write` no `LAIA_Proj`. Gerar outro e substituir `/etc/laia/github-dispatch.token` |
 | `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |

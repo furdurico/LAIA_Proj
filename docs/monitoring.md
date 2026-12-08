@@ -7,9 +7,9 @@ Código em `src/monitoring/`. Corre na VM2 todos os dias (`monitor.yml`) e antes
 | Peça | Onde | Ficheiro |
 | --- | --- | --- |
 | Métricas da API (pedidos, latência, memória, `predictions_total`) | Prometheus da VM2, a cada 15 s | `infra/vm2/monitoring/prometheus/prometheus.yml` |
-| Avaliação diária (drift e desempenho) | runner `vm2`, 06:17 UTC → Pushgateway | `.github/workflows/monitor.yml` (tarefa `evaluate`) |
+| Avaliação diária (drift e desempenho) | runner `vm2`, 06:17 UTC (timer `laia-monitor-evaluate`, D12) → Pushgateway | `.github/workflows/monitor.yml` (tarefa `evaluate`) |
 | Regras de alerta | Prometheus da VM2 | `infra/vm2/monitoring/prometheus/alerts.yml` |
-| Alertas → issues `[alerta]` no GitHub | runner `vm2`, a cada 30 min (:07 e :37) | `.github/workflows/monitor.yml` (tarefa `alerts`) |
+| Alertas → issues `[alerta]` no GitHub | runner `vm2`, a cada 30 min (:07 e :37, timer `laia-monitor-alerts`, D12) | `.github/workflows/monitor.yml` (tarefa `alerts`) |
 | Dashboard | Grafana da VM2 (túnel SSH, porta 3000) | `infra/vm2/monitoring/grafana/dashboards/laia.json` |
 | Retreino | o `monitor.yml` lança o `pipeline` quando `retrain` é `true` | idem |
 
