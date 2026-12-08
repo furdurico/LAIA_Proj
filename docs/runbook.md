@@ -8,7 +8,7 @@ Como verificar, reiniciar, recuperar e preparar as duas VMs do projeto. As razõ
 | --- | --- | --- |
 | IP | 10.17.0.247 | 10.17.0.159 |
 | Recursos | 2 vCPU, 4 GiB RAM, 25 GB sistema + 25 GB `/data` | igual |
-| Serviços | MLflow :5000 + Postgres (`infra/vm1/compose.yaml`) | `serve-prod` :8000, `serve-staging` 127.0.0.1:8001 só durante o deploy (`infra/vm2/compose.yaml`); monitorização em 127.0.0.1: Prometheus :9090, Pushgateway :9091, Grafana :3000, node-exporter :9100 (`infra/vm2/monitoring/`, D11) |
+| Serviços | MLflow :5000 + Postgres (`infra/vm1/compose.yaml`) | `serve-prod` :8080 (leaderboard, `http://10.17.0.159:8080/classify`) e :8000 (Prometheus, monitor, scripts), `serve-staging` 127.0.0.1:8001 só durante o deploy (`infra/vm2/compose.yaml`); monitorização em 127.0.0.1: Prometheus :9090, Pushgateway :9091, Grafana :3000, node-exporter :9100 (`infra/vm2/monitoring/`, D11) |
 | Projeto compose | `laia-vm1` | `laia-vm2` (serving), `laia-mon` (monitorização) |
 | Runner GitHub | `vm1` (labels `vm1,train`), utilizador `ghrunner` | `vm2` (labels `vm2,deploy`), utilizador `ghrunner` |
 | Código | clone em `/srv/laia/repo` (deploy key só de leitura) | pasta do runner: `/home/ghrunner/actions-runner/_work/LAIA_Proj/LAIA_Proj` |
@@ -33,6 +33,7 @@ docker compose -p laia-vm1 ps                # db e mlflow "healthy"
 
 # VM2
 curl -s localhost:8000/health; echo          # 200 com model_version e git_sha
+curl -s localhost:8080/health; echo          # a mesma API, pela porta do leaderboard
 cat /srv/laia/state/production.image         # imagem em produção
 ```
 
@@ -187,7 +188,7 @@ sudo VM2_IP=<novo> bash /srv/laia/repo/infra/vm1/firewall.sh   # se o IP da VM2 
 
 Teste: da VM2, `curl -s --max-time 5 http://10.17.0.247:5000/health` dá `OK`; do portátil, dá timeout.
 
-**ufw:** ativo nas duas VMs, com OpenSSH (e 8000/tcp na VM2). As VMs do DEI trazem regras abertas de origem (80, 443, 8080, 8443, 9001–9010). Uma regra aberta só expõe algo se houver um processo a escutar nessa porta. Verificado a 30 nov com `sudo ss -tlnp`: na VM1 só escutam o `sshd` (22), o DNS local (`127.0.0.53` e `127.0.0.54`) e o `docker-proxy` do MLflow (5000); na VM2 só o `sshd` e o DNS local. Repetir depois de instalar serviços novos. O `ufw` não protege as portas publicadas pelo Docker (por isso existem a D9 e o staging em `127.0.0.1`). As VMs não têm IPv6 público (`ip -6 addr show scope global` vazio), por isso o `[::]:5000` não é alcançável de fora.
+**ufw:** ativo nas duas VMs, com OpenSSH (e 8000/tcp e 8080/tcp na VM2). As VMs do DEI trazem regras abertas de origem (80, 443, 8080, 8443, 9001–9010). Uma regra aberta só expõe algo se houver um processo a escutar nessa porta. Verificado a 30 nov com `sudo ss -tlnp`: na VM1 só escutam o `sshd` (22), o DNS local (`127.0.0.53` e `127.0.0.54`) e o `docker-proxy` do MLflow (5000); na VM2 só o `sshd` e o DNS local. Repetir depois de instalar serviços novos. O `ufw` não protege as portas publicadas pelo Docker (por isso existem a D9 e o staging em `127.0.0.1`). As VMs não têm IPv6 público (`ip -6 addr show scope global` vazio), por isso o `[::]:5000` não é alcançável de fora.
 
 ## Runners
 
@@ -297,6 +298,7 @@ echo '/data/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 # 6. Firewall (OpenSSH primeiro, para não perder o acesso)
 sudo ufw allow OpenSSH
 sudo ufw allow 8000/tcp                           # só na VM2
+sudo ufw allow 8080/tcp                           # só na VM2 (leaderboard)
 sudo ufw enable
 
 # 7. Pastas do projeto no disco extra
@@ -367,4 +369,5 @@ sort -t$'\t' -k2 -h ~/treino-memoria.log | tail -3
 | Issue `[alerta] FeatureDrift` aberta com PSI > 1 em `carrier`, `origin`, `dest`, `distance` (7 dez) | Os voos sintéticos do `check_endpoint` (10 rotas, 10 companhias) estão na janela de 7 dias. O alerta está certo, mas o drift não é real: não retreinar. Fecha-se sozinha quando esses ficheiros saem da janela |
 | Painéis do modelo vazios no Grafana | Normal antes da primeira avaliação; o macro-F1 só aparece quando há labels em `/srv/laia/labels` que se juntam às predições |
 | A avaliação diária não correu e o `monitor` quase não aparece nos runs agendados (8 dez) | Às 06:30 as duas crons coincidiam e o GitHub criou um só run (`alerts`); os `*/30` foram quase todos descartados (o GitHub atrasa ou descarta crons à hora certa e à meia hora). Passaram para `17 6 * * *` e `7,37 * * * *`. Se faltar uma avaliação, correr à mão (tarefa `evaluate`) |
+| O leaderboard não chega ao endpoint ("Connection error"), mas o `check_endpoint` pela VPN funciona (8 dez) | A porta 8000 está bloqueada a partir de fora das VMs 10.17.0.x. O `serve-prod` publica também a 8080 (`"8080:8000"`), que é a registada. Confirmar com `sudo tcpdump -ni any tcp port 8080 and host 193.137.203.131` |
 | `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |
