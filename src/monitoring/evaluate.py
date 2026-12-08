@@ -18,6 +18,8 @@ import json
 import time
 from pathlib import Path
 
+import pandas as pd
+
 from src.evaluation import classification_metrics, metrics_by_group
 from src.features import FlightFeatures
 from src.monitoring.drift import feature_psi, prediction_psi
@@ -42,10 +44,10 @@ def load_reference(path, model_name, alias):
     return ref
 
 
-def evaluate(preds, labels, reference, min_samples=200):
+def evaluate(preds, labels, reference, min_samples=200, featurizer=None):
     res = {"n_predictions": len(preds), "n_labeled": 0}
     if len(preds):
-        feats = FlightFeatures().transform(preds)
+        feats = (featurizer or FlightFeatures()).transform(preds)
         res["feature_psi"] = feature_psi(reference, feats)
         res["prediction_psi"] = prediction_psi(reference, preds["prediction"])
         res["prediction_props"] = preds["prediction"].value_counts(normalize=True).to_dict()
@@ -145,7 +147,9 @@ def main(argv=None):
     reference = load_reference(a.reference, a.model_name, a.alias)
     preds = read_predictions(a.predictions)
     labels, labels_ts = read_labels(a.labels)
-    res = evaluate(preds, labels, reference, a.min_samples)
+    occ = reference.get("occupancy")
+    featurizer = FlightFeatures(occupancy=pd.DataFrame(occ)) if occ else FlightFeatures()
+    res = evaluate(preds, labels, reference, a.min_samples, featurizer)
 
     out = Path(a.out)
     prev = json.loads(out.read_text()) if out.exists() else {}

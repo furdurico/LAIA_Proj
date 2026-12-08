@@ -45,11 +45,31 @@ def _read(f, columns=None, since=None):
     return df[[c for c in columns if c in df.columns]] if columns else df
 
 
-def read_all(path, columns=None, since=None):
+def _count(f, since):
+    if f.suffix != ".parquet":
+        return None
+    flt = [("FL_DATE", ">=", since)] if since else None
+    try:
+        return pq.read_table(f, columns=["FL_DATE"], filters=flt).num_rows
+    except (TypeError, ValueError, NotImplementedError, KeyError, OSError):
+        return None
+
+
+def read_all(path, columns=None, since=None, max_rows=None):
     files = _files(path)
     if not files:
         return pd.DataFrame(), files
-    return pd.concat((_read(f, columns, since) for f in files), ignore_index=True), files
+    frac = None
+    if max_rows:
+        counts = [_count(f, since) for f in files]
+        if all(c is not None for c in counts) and sum(counts) > max_rows:
+            frac = max_rows / sum(counts)
+
+    def load(f):
+        df = _read(f, columns, since)
+        return df.sample(frac=frac, random_state=42) if frac and not df.empty else df
+
+    return pd.concat((load(f) for f in files), ignore_index=True), files
 
 
 def read_predictions(path):
@@ -67,10 +87,10 @@ def read_predictions(path):
     return out
 
 
-def read_labels(path, since=None):
+def read_labels(path, since=None, max_rows=None):
     """Devolve (colunas de entrada + `label`, timestamp do ficheiro de labels mais recente)."""
     cols = [*ALLOWED, "CANCELLED", "DIVERTED", "ARR_DELAY", "label"]
-    df, files = read_all(path, columns=cols, since=since)
+    df, files = read_all(path, columns=cols, since=since, max_rows=max_rows)
     if df.empty:
         return df, None
     for c in ("CANCELLED", "DIVERTED"):

@@ -9,4 +9,4 @@ model:
   max_iter: 100
   learning_rate: 0.1
   min_frequency: 500
-  class_weight: null
+  class_weight: balanced   # sem isto o modelo quase só prevê on_time (F1 severe 0,002 vs 0,19)

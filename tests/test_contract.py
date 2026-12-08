@@ -87,3 +87,11 @@ def test_load_data_splits_by_date_and_samples_only_train(tmp_path):
     assert len(X_va) == n_va  # a validação não é amostrada
     assert len(X_tr) == pytest.approx(0.5 * (len(fl) - n_va), rel=0.1)
     assert len(y_tr) == len(X_tr) and list(X_tr.columns) == ALLOWED and len(dv) == 12
+
+
+def test_pipeline_handles_more_than_255_categories():
+    """Com os dados todos há mais de 255 aeroportos; o HGB não aceita isso diretamente."""
+    fl = make_flights(3000, seed=9)
+    fl["ORIGIN"] = [f"A{i % 400:03d}" for i in range(len(fl))]
+    pipe = build_pipeline({"max_iter": 5, "min_frequency": 1})
+    pipe.fit(to_model_input(fl), delay_to_label(fl.ARR_DELAY))
