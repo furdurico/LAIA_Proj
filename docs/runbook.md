@@ -203,7 +203,8 @@ id ghrunner                                          # tem de incluir docker
 # VM1: o runner só lê os dados
 sudo -u ghrunner ls /srv/laia/data | head -3
 # VM2: o runner escreve o estado do deploy
-sudo chown -R ghrunner /srv/laia/state /srv/laia/labels
+sudo chown -R ghrunner /srv/laia/state
+sudo chown -R 10001:10001 /srv/laia/labels   # a API (utilizador 10001) escreve aqui as labels do POST /labels
 
 # descarregar a versão mais recente (colar o bloco inteiro de uma vez)
 sudo -u ghrunner -H bash -c '
@@ -304,7 +305,7 @@ sudo ufw enable
 # 7. Pastas do projeto no disco extra
 sudo mkdir -p /data/laia && sudo ln -s /data/laia /srv/laia
 sudo mkdir -p /srv/laia/{state,labels,predictions/prod,predictions/staging}   # VM2
-sudo chown -R 10001:10001 /srv/laia/predictions   # utilizador da imagem de serving
+sudo chown -R 10001:10001 /srv/laia/predictions /srv/laia/labels   # utilizador da imagem de serving
 
 # 8. sudo reboot e repetir a verificação
 ```
@@ -370,4 +371,6 @@ sort -t$'\t' -k2 -h ~/treino-memoria.log | tail -3
 | Painéis do modelo vazios no Grafana | Normal antes da primeira avaliação; o macro-F1 só aparece quando há labels em `/srv/laia/labels` que se juntam às predições |
 | A avaliação diária não correu e o `monitor` quase não aparece nos runs agendados (8 dez) | Às 06:30 as duas crons coincidiam e o GitHub criou um só run (`alerts`); os `*/30` foram quase todos descartados (o GitHub atrasa ou descarta crons à hora certa e à meia hora). Passaram para `17 6 * * *` e `7,37 * * * *`. Se faltar uma avaliação, correr à mão (tarefa `evaluate`) |
 | O leaderboard não chega ao endpoint ("Connection error"), mas o `check_endpoint` pela VPN funciona (8 dez) | A porta 8000 está bloqueada a partir de fora das VMs 10.17.0.x. O `serve-prod` publica também a 8080 (`"8080:8000"`), que é a registada. Confirmar com `sudo tcpdump -ni any tcp port 8080 and host 193.137.203.131` |
+| Uma alteração só em `app/` (API) não chega à produção depois do merge | O `pipeline` só corre com mudanças em `src/`, `configs/`, `docker/` ou `requirements.txt`. Lançar à mão o `deploy` com `target=staging` (e `model_version` = versão em produção) e depois `target=production` |
+| `POST /labels` live responde 503 (`directory /data/labels does not exist` ou `Permission denied`) | Falta a montagem `/srv/laia/labels:/data/labels` no `serve-prod` ou a pasta não pertence ao 10001: `sudo chown -R 10001:10001 /srv/laia/labels` e voltar a fazer o deploy de produção |
 | `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |
