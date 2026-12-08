@@ -40,7 +40,7 @@ def test_read_labels_without_limit_keeps_everything(tmp_path):
 
 
 def test_fresh_src_removes_only_project_modules():
-    import src.features
+    import src.features  # noqa: F401  (importado de propósito: o teste confirma que _fresh_src o remove)
 
     assert "src.features" in sys.modules
     _fresh_src()
