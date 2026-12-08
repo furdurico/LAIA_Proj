@@ -74,7 +74,7 @@ sudo cat /srv/laia/monitoring/.env    # guardar a password num gestor de passwor
 
 **Instalar ou atualizar:** Actions → `monitoring-stack` → Run workflow. Corre sozinho quando muda `infra/vm2/monitoring/` na main. Valida as regras com o `promtool`, copia a pasta para `/srv/laia/monitoring/stack`, faz `docker compose up -d` e `/-/reload`, e falha se algum target do Prometheus estiver em baixo.
 
-**Avaliação e alertas:** o workflow `monitor` corre a avaliação todos os dias às 06:30 UTC (ou à mão, tarefa `evaluate`) e verifica os alertas a cada 30 min (tarefa `alerts`). Um alerta `critical` ou `warning` abre uma issue `[alerta] <nome>` no GitHub, que se fecha sozinha quando o alerta acaba.
+**Avaliação e alertas:** o workflow `monitor` corre a avaliação todos os dias às 06:17 UTC (ou à mão, tarefa `evaluate`) e verifica os alertas a cada 30 min, aos minutos 07 e 37 (tarefa `alerts`). Um alerta `critical` ou `warning` abre uma issue `[alerta] <nome>` no GitHub, que se fecha sozinha quando o alerta acaba.
 
 ```bash
 # na VM2
@@ -366,4 +366,5 @@ sort -t$'\t' -k2 -h ~/treino-memoria.log | tail -3
 | Pushgateway reinicia em ciclo com `permission denied` em `/data/metrics` | `/srv/laia/monitoring/pushgateway` não pertence ao utilizador 65534: `sudo chown 65534:65534 /srv/laia/monitoring/pushgateway` |
 | Issue `[alerta] FeatureDrift` aberta com PSI > 1 em `carrier`, `origin`, `dest`, `distance` (7 dez) | Os voos sintéticos do `check_endpoint` (10 rotas, 10 companhias) estão na janela de 7 dias. O alerta está certo, mas o drift não é real: não retreinar. Fecha-se sozinha quando esses ficheiros saem da janela |
 | Painéis do modelo vazios no Grafana | Normal antes da primeira avaliação; o macro-F1 só aparece quando há labels em `/srv/laia/labels` que se juntam às predições |
+| A avaliação diária não correu e o `monitor` quase não aparece nos runs agendados (8 dez) | Às 06:30 as duas crons coincidiam e o GitHub criou um só run (`alerts`); os `*/30` foram quase todos descartados (o GitHub atrasa ou descarta crons à hora certa e à meia hora). Passaram para `17 6 * * *` e `7,37 * * * *`. Se faltar uma avaliação, correr à mão (tarefa `evaluate`) |
 | `Ctrl+C` a meio do download dos dados | Verificar os ficheiros e voltar a correr o mesmo `docker run`; o script salta os meses que já existem |
