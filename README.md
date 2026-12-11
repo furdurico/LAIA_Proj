@@ -1,126 +1,127 @@
 # LAIA_Proj
 
-Pipeline de MLOps para um classificador de atrasos de voos (`flight-delay-classifier`): treina o modelo, regista-o no MLflow e publica-o numa API, com testes e deploy automáticos.
+Pipeline de MLOps de ponta a ponta para um classificador da gravidade do atraso de voos (`flight-delay-classifier`, dados BTS). Um merge na `main` testa o código, treina o modelo, compara-o com o que está em produção, faz o deploy (staging e depois produção) e vigia o modelo em produção, com alertas e retreino automáticos.
 
-> **Estado:** projeto em fase inicial. O servidor MLflow com Postgres está pronto a correr. O `docker/train.Dockerfile` e o `scripts/fetch_model.py` já existem, mas o treino ainda não corre porque falta o código (`src/`, `configs/`, `requirements.txt`). A API, a VM2 e o CI/CD ainda não estão implementados.
+> **Estado (11 dez 2026):** o sistema está completo e em produção. O modelo v3 serve o leaderboard da disciplina (equipa **Group 16**). Macro-F1 de 0,377 na validação e 0,361 nos dados reais do leaderboard (67 mil voos com label).
 
-## Como vai funcionar
+## Classes
 
-1. O CI do GitHub corre o lint, os testes, o gitleaks e o build das imagens.
-2. O treino corre na VM1 e regista as experiências e o modelo no MLflow.
-3. O modelo é copiado para dentro da imagem da API, que é publicada no GHCR.
-4. A imagem é instalada primeiro em staging, na VM2 (porta 8001), e passa por smoke tests.
-5. Se passar, a mesma imagem vai para produção (porta 8000). Se falhar, o deploy volta à última imagem boa.
+| Classe | Atraso à chegada |
+| --- | --- |
+| `on_time` | < 15 min |
+| `moderate_delay` | ≥ 15 e < 60 min |
+| `severe_delay` | ≥ 60 min |
 
-As razões de cada escolha estão em [docs/decisions.md](docs/decisions.md).
+A métrica é o macro-F1. O contrato completo (colunas, tipos, formato dos pedidos) está em [docs/contracts.md](docs/contracts.md).
 
-## O que já existe
+## Arquitetura
 
-| Componente | Onde | Descrição | Estado |
-| --- | --- | --- | --- |
-| `db` | VM1 | Postgres 16, base de dados do MLflow | Pronto |
-| `mlflow` | VM1 | Servidor MLflow e registo de modelos, na porta 5000 | Pronto |
-| `train` | VM1 | Treino do modelo (`docker/train.Dockerfile`) | Dockerfile feito; faltam `requirements.txt`, `src/` e `configs/` |
-| `fetch_model.py` | VM2 / local | Descarrega uma versão do modelo do registry | Pronto |
-| `api` | VM2 | API do modelo, na porta 8000 | Falta `docker/serve.Dockerfile` |
-| VM2 | VM2 | `serve-staging` (8001) e `serve-prod` (8000), `deploy.sh` com rollback | Por fazer |
-| CI/CD | GitHub | Workflows do GitHub Actions | Por fazer |
+| Onde | O que corre |
+| --- | --- |
+| **GitHub** | Código, PRs, GitHub Actions (CI/CD), imagens no GHCR e alertas como issues |
+| **VM1** (`10.17.0.247`) | MLflow 2.22 com Postgres 16 (experiências e registo de modelos), dados BTS 2022–2023, treino, runner `vm1` |
+| **VM2** (`10.17.0.159`) | API em produção (`serve-prod`, portas 8080 e 8000) e staging (`127.0.0.1:8001`); monitorização (Prometheus, Pushgateway, Grafana, node-exporter); timers do monitor; runner `vm2` |
 
-## Ficheiros Docker
+Os runners *self-hosted* fazem o trabalho localmente em cada VM: não há chaves SSH no GitHub (D3). O MLflow só aceita ligações da VM2 (D9).
 
-| Ficheiro | Ambiente | Serviços | Porta | Estado |
-| --- | --- | --- | --- | --- |
-| [compose.yaml](compose.yaml) | Local | `train` (profile `train`), `api` (profile `api`); inclui a VM1 | 8000 | Feito |
-| [infra/vm1/compose.yaml](infra/vm1/compose.yaml) | VM1 | `db`, `mlflow` | 5000 | Feito |
-| [infra/vm1/mlflow.Dockerfile](infra/vm1/mlflow.Dockerfile) | VM1 | `mlflow` (`mlflow:v2.22.0` + `psycopg2-binary`) | — | Feito |
-| [docker/train.Dockerfile](docker/train.Dockerfile) | VM1 | `train` | — | Faltam os ficheiros que copia |
-| `docker/serve.Dockerfile` | VM2 | `api`, `serve-staging`, `serve-prod` | 8000 / 8001 | Por fazer |
-| `infra/vm2/compose.yaml` | VM2 | `serve-staging`, `serve-prod` | 8001 / 8000 | Por fazer |
+### Ciclo de vida de um modelo
 
-## Uso
+1. **CI** ([ci.yml](.github/workflows/ci.yml)), em cada PR e push: `ruff`, `pytest`, gitleaks, build da imagem de serving com um modelo falso e smoke test.
+2. **Pipeline** ([pipeline.yml](.github/workflows/pipeline.yml)): arranca num merge que muda `src/`, `configs/`, `docker/` ou `requirements.txt`, ou à mão.
+   - **Treino** ([train.yml](.github/workflows/train.yml), VM1): treina e regista no MLflow; o alias `@staging` só é dado se o modelo bater a baseline de classe maioritária.
+   - **Staging** ([deploy.yml](.github/workflows/deploy.yml), VM2): imagem `ghcr.io/furdurico/laia-serve:sha-<commit>-m<versão>` com o modelo lá dentro (D4), smoke test e rollback automático se falhar ([scripts/deploy.sh](scripts/deploy.sh)).
+   - **Gate de promoção** (VM1): compara `@staging` com `@production` nos mesmos dados com label; reprova se o macro-F1 piorar mais de 0,005 ou o F1 de `severe_delay` cair mais de 0,02.
+   - **Produção** (VM2): a **mesma imagem** que passou no staging; no fim, o alias `@production` no MLflow.
+3. **Monitorização** ([monitor.yml](.github/workflows/monitor.yml)), lançada por timers systemd na VM2 (D12):
+   - **diária (06:17 UTC):** drift (PSI) das features e das predições face ao treino, macro-F1 com as labels do leaderboard (global, por companhia e por aeroporto) e decisão de retreino, com cooldown de 7 dias;
+   - **a cada 30 min (:07 e :37):** os alertas ativos no Prometheus abrem, comentam e fecham issues `[alerta] <nome>`.
+4. **Stack de monitorização** ([monitoring-stack.yml](.github/workflows/monitoring-stack.yml)): instala e atualiza o Prometheus, o Grafana e as 14 regras de alerta na VM2.
 
-É preciso ter o Docker com o Docker Compose v2. Todos os comandos correm a partir da raiz do repositório.
+As razões de cada escolha estão em [docs/decisions.md](docs/decisions.md) (D1–D12).
 
-### MLflow (VM1 ou local)
+## API
 
-```bash
-cp infra/vm1/.env.example infra/vm1/.env   # muda o POSTGRES_PASSWORD
-docker compose up -d mlflow                # MLflow em http://localhost:5000
-docker compose ps                          # estado e healthchecks
-docker compose logs -f mlflow
-```
+| Endpoint | Descrição |
+| --- | --- |
+| `POST /classify` | Recebe `{"instances": [...]}` e devolve uma classe por voo (até 10 000 por pedido) |
+| `POST /labels` | Recebe do leaderboard os resultados reais (`request_id`, `mode`, `labels`, `outcomes`) |
+| `GET /health` | Estado, versão do modelo e `git_sha` |
+| `GET /metrics` | Métricas Prometheus (pedidos, latência, classes previstas) |
 
-Para correr só a stack da VM1, sem o compose da raiz: `docker compose -f infra/vm1/compose.yaml up -d`.
+Endpoint registado no leaderboard: `http://10.17.0.159:8080/classify`. Os pedidos com o cabeçalho `X-Smoke-Test` não entram no log de predições.
 
-O `.env` não entra no Git. Antes de usar a stack fora do teu portátil, muda nele o valor de `POSTGRES_PASSWORD`.
+## Resultados
 
-### Treino (VM1)
-
-```bash
-docker compose run --rm train              # lê ./data, escreve em ./outputs e regista no MLflow
-```
-
-Ainda não funciona: o build precisa de `requirements.txt`, `src/` (ponto de entrada `src.train.train`) e `configs/train.yaml`.
-
-### Modelo e API (VM2)
-
-```bash
-MLFLOW_TRACKING_URI=http://localhost:5000 python scripts/fetch_model.py --alias staging --out model/
-docker compose --profile api up -d --build api
-curl -s localhost:8000/health
-```
-
-O `fetch_model.py` funciona e aceita `--name` (por omissão `flight-delay-classifier`), `--alias` ou `--version`, e `--out`. Escreve a versão descarregada em `model/VERSION`. Os dois últimos comandos dependem do `docker/serve.Dockerfile`, que ainda não existe.
-
-
-```bash
-uv venv .venv --python 3.11 && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-uv pip install -r requirements-dev.txt
-uvicorn app.main:app --reload        # docs em http://127.0.0.1:8000/docs
-pytest
-```
-
-> **A confirmar:** `CRS_DEP_TIME` e `CRS_ARR_TIME` estão em hhmm (ex.: 1430). A API aceita números ou strings numéricas, mas não valida o intervalo 0–2400.
-
-### Parar
-
-```bash
-docker compose down        # os dados ficam guardados em volumes do Docker
-docker compose down -v     # apaga também os volumes (pgdata, mlartifacts)
-```
-
-## Ambiente Python local
-
-Usa Python 3.11. Os ambientes virtuais `.venv/` e `testes/` estão fora do Git e do contexto Docker.
-
-```bash
-uv venv .venv --python 3.11
-source .venv/bin/activate
-uv pip install -r requirements-dev.txt     # ruff, pytest, pytest-cov
-uv pip install mlflow==2.22.0              # para correr scripts/fetch_model.py
-ruff check .
-pytest --cov
-```
-
-A versão do cliente `mlflow` tem de coincidir com a do servidor (2.22.0); ver D6 em [docs/decisions.md](docs/decisions.md).
+| Indicador | Valor |
+| --- | --- |
+| Macro-F1 na validação (v3) | 0,377 (baseline: 0,298) |
+| Macro-F1 real no leaderboard (11 dez) | 0,361, com 66 972 voos com label |
+| Do merge ao modelo novo em produção | ~10 min, sem intervenção |
+| Teste ao endpoint ([scripts/check_endpoint.py](scripts/check_endpoint.py)) | 22/22; 0,26 s por 1000 voos |
+| Pico de memória do treino | 1,56 GiB (limite 2 GB) |
 
 ## Estrutura do repositório
 
 ```text
 .
-├── compose.yaml            # stack local completa; inclui infra/vm1/compose.yaml
-├── docker/
-│   └── train.Dockerfile    # imagem de treino (serve.Dockerfile por fazer)
+├── app/                    # API FastAPI (/classify, /labels, /health, /metrics)
+├── src/
+│   ├── config.py           # colunas, tipos e classes (partilhado entre treino e API)
+│   ├── features.py         # features do modelo
+│   ├── data/               # download dos dados BTS e conversão para Parquet
+│   ├── train/train.py      # treino e registo no MLflow
+│   └── monitoring/         # avaliação diária, drift (PSI) e gate de promoção
+├── configs/                # train.yaml (amostra) e train_full.yaml
+├── docker/                 # train.Dockerfile e serve.Dockerfile
 ├── infra/
-│   ├── vm1/                # MLflow e Postgres: compose.yaml, mlflow.Dockerfile, .env.example,
-│   │                       #   backup.sh, firewall.sh + laia-firewall.service (D9)
-│   └── vm2/                # staging e produção (por fazer)
-├── scripts/
-│   └── fetch_model.py      # descarrega o modelo do registry para model/
-├── docs/decisions.md       # decisões técnicas e alternativas rejeitadas
-├── docs/runbook.md         # operação das VMs: verificar, reiniciar, rollback, backup, VM nova
-├── .github/workflows/      # CI/CD (por fazer)
-└── requirements-dev.txt    # ferramentas de desenvolvimento: ruff, pytest, pytest-cov
+│   ├── vm1/                # MLflow + Postgres, backup, firewall do MLflow (D9)
+│   └── vm2/                # compose do serving, stack de monitorização, timers do monitor (D12)
+├── scripts/                # deploy.sh, smoke_test.sh, fetch_model.py, check_endpoint.py, ...
+├── tests/                  # testes da API, do treino, dos contratos e da monitorização
+├── docs/                   # contratos, decisões, modelo, monitorização e runbook
+└── .github/workflows/      # ci, pipeline, train, deploy, monitor, monitoring-stack
 ```
 
+## Desenvolvimento local
 
+Usa Python 3.11 e Docker com o Compose v2. Todos os comandos correm a partir da raiz do repositório.
+
+```bash
+uv venv .venv --python 3.11 && source .venv/bin/activate
+uv pip install -r requirements-dev.txt
+ruff check . && ruff format --check .
+pytest
+```
+
+API com o modelo falso dos testes:
+
+```bash
+ALLOW_FAKE_MODEL=1 uvicorn app.main:app --reload    # docs em http://127.0.0.1:8000/docs
+```
+
+MLflow local, igual ao da VM1:
+
+```bash
+cp infra/vm1/.env.example infra/vm1/.env   # muda o POSTGRES_PASSWORD
+docker compose up -d mlflow                # http://localhost:5000
+```
+
+O cliente `mlflow` tem de ter a mesma versão do servidor (2.22.0, D6). Os `.env` não entram no Git, e o gitleaks no CI impede segredos no repositório.
+
+## Documentação
+
+| Documento | Conteúdo |
+| --- | --- |
+| [docs/contracts.md](docs/contracts.md) | Interfaces entre treino, API e infraestrutura |
+| [docs/decisions.md](docs/decisions.md) | Decisões técnicas D1–D12 e alternativas rejeitadas |
+| [docs/model.md](docs/model.md) | Dados, features, divisão temporal e resultados do modelo |
+| [docs/monitoring.md](docs/monitoring.md) | Log de predições, labels, avaliação diária e gate de promoção |
+| [docs/runbook.md](docs/runbook.md) | Operação: verificar, testar, reiniciar, rollback, backup, runners, timers e problemas conhecidos |
+
+## Equipa
+
+| Papel | Frente |
+| --- | --- |
+| Pessoa A (ana23guerra) | Dados e modelo |
+| Pessoa B (furdurico) | API de inferência |
+| Pessoa C (BrunoSebastiao665) | Infraestrutura, CI/CD e monitorização |
