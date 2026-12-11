@@ -51,7 +51,7 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 | --- | --- | --- |
 | Comando de treino | `python -m src.train.train --config configs/train.yaml`; código de saída ≠ 0 se falhar | ✅ no código |
 | Variáveis lidas | `MLFLOW_TRACKING_URI`, `DATA_DIR` (pasta com os Parquet BTS), `GIT_SHA`, `TRIGGER` | ✅ |
-| Dados na VM1 | Parquet 2022–2023 em `/srv/laia/data/`, montados só de leitura em `/data` | por fazer (23 nov) |
+| Dados na VM1 | Parquet 2022–2023 em `/srv/laia/data/`, montados só de leitura em `/data` | ✅ (30 nov, 24 meses) |
 | Imagem | `docker/train.Dockerfile` (escreve C, valida A): `COPY requirements.txt`, `src/`, `configs/` | ✅ existe |
 | Nome no registry | `flight-delay-classifier` | ✅ |
 | Experiência MLflow | `flight-delay` (runs `baseline-majority` e `hgb`) | ✅ |
@@ -60,7 +60,7 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 | Tags no run | `git_sha`, `data_version` (hash dos Parquet), `trigger` (`push` / `workflow_dispatch` / `drift`) | ✅ |
 | Métricas no run | `macro_f1_val`, `f1_<classe>`, artefacto `confusion_matrix.json` | ✅ |
 | Modelo | `mlflow.sklearn` (carregável como `pyfunc`) com o pipeline completo (features + encoder + classificador), `signature` e `input_example`; `code_paths=["src"]` para a API conseguir importar `FlightFeatures` | ✅ |
-| Recursos | Corre com `docker run --memory 2g --cpus 2`: ler só as colunas permitidas, tipos compactos (`category` para companhia e aeroportos) | a confirmar com `docker stats` |
+| Recursos | Corre com `docker run --memory 2g --cpus 2`: ler só as colunas permitidas, tipos compactos (`category` para companhia e aeroportos) | ✅ pico de 1,56 GiB medido com `docker stats` |
 | Treino por push | Amostra (`sample_rows` em `configs/train.yaml`); dados completos só se o pico de memória ficar abaixo de 2 GB | ✅ (`sample_rows: 500000`) |
 
 ---
@@ -69,10 +69,10 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 
 | O quê | Valor combinado | Estado |
 | --- | --- | --- |
-| Imagem | `docker/serve.Dockerfile`, com `COPY model/ /app/model/` (o modelo vai dentro da imagem, D4); utilizador não-root com UID 10001; `GIT_SHA` como build arg | ✅ (por testar o build: Docker) |
+| Imagem | `docker/serve.Dockerfile`, com `COPY model/ /app/model/` (o modelo vai dentro da imagem, D4); utilizador não-root com UID 10001; `GIT_SHA` como build arg | ✅ (build e smoke test no CI e no pipeline) |
 | Modelo em produção | `MODEL_PATH=/app/model` por omissão; carregado com `mlflow.pyfunc.load_model` no arranque | ✅ |
 | Desenvolvimento | `MODEL_URI` (opcional, tem prioridade) carrega do MLflow. Sem modelo, a API arranca mas responde `503`; o modelo falso só existe com `ALLOW_FAKE_MODEL=1` (testes) | ✅ |
-| Porta | `8000` dentro do contentor; 1 worker do uvicorn | a confirmar |
+| Porta | `8000` dentro do contentor; 1 worker do uvicorn. Na VM2, `serve-prod` publica 8080 (leaderboard) e 8000 | ✅ |
 | `GET /health` | `200` só com o modelo carregado; JSON com `model_version` (lido de `model/VERSION`) e `git_sha` (variável `GIT_SHA`); `503` sem modelo | ✅ |
 | `POST /classify` | Formato da secção 1; `422` para pedidos mal formados (lista vazia, `instances` em falta, mais de `MAX_BATCH_SIZE` registos); `503` sem modelo; `500` se o modelo devolver algo inválido | ✅ |
 | Tamanho do lote | `MAX_BATCH_SIZE` (por omissão 10 000); tem de aguentar 1000 registos num pedido dentro dos limites de recursos | ✅ / teste de carga a 27 nov |
@@ -83,7 +83,7 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 | Pedidos de teste | Com o cabeçalho `X-Smoke-Test`, a API responde mas não regista nem conta o pedido (`smoke_test.sh` e `check_endpoint.py` usam-no) | ✅ |
 | Pedido de exemplo | `tests/fixtures/sample_request.json`, usado pelo `scripts/smoke_test.sh` no CI e no deploy | ✅ |
 | Modelo falso | `scripts/make_dummy_model.py model/`: cria um pyfunc trivial **com a mesma signature** do modelo real, para o CI construir e testar a imagem sem treino | ✅ |
-| Recursos | `serve-prod`: 768 MB, 1 CPU; `serve-staging`: 512 MB, 0,5 CPU (só ligado durante o deploy) | — |
+| Recursos | `serve-prod`: 768 MB, 1 CPU; `serve-staging`: 512 MB, 0,5 CPU (só ligado durante o deploy) | ✅ |
 
 ---
 
@@ -93,7 +93,7 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 | --- | --- |
 | MLflow | `http://10.17.0.247:5000` (variável `MLFLOW_TRACKING_URI` no GitHub). Do portátil, por túnel: `ssh -L 5000:localhost:5000 <user>@10.17.0.247` |
 | Stack local | `docker compose up -d mlflow` (MLflow + Postgres iguais aos da VM1) |
-| CI | Cada PR corre `ruff check`, `ruff format --check`, `pytest` e gitleaks; mais tarde o build das imagens e o smoke test |
+| CI | Cada PR corre `ruff check`, `ruff format --check`, `pytest` e gitleaks, o build das imagens e o smoke test |
 | Treino e deploy | Workflows `train.yml` (runner `vm1`) e `deploy.yml` (runner `vm2`) |
 
 ---
@@ -102,7 +102,7 @@ Valores em falta ou inválidos chegam ao modelo como `NaN`/`None` e o modelo tem
 
 O treino e a API usam **o mesmo `requirements.txt`**. O modelo é um pickle do scikit-learn: se a API carregar com versões diferentes das do treino, pode falhar ou prever de forma diferente (*train-serve skew*). As ferramentas de desenvolvimento ficam no `requirements-dev.txt`, que passa a começar por `-r requirements.txt`.
 
-Proposta. Resolve sem conflitos para Python 3.11, com `uv pip compile --python-version 3.11`:
+Em vigor no `requirements.txt` (mais `prometheus-client` e `prometheus-fastapi-instrumentator` para o `/metrics`). Resolve sem conflitos para Python 3.11, com `uv pip compile --python-version 3.11`:
 
 ```text
 mlflow==2.22.0
@@ -128,7 +128,7 @@ pydantic==2.10.4
 
 ## 6. Divergências encontradas no código atual
 
-Encontradas a 22 nov ao comparar a PR #2 (treino) com a `feat/api-skeleton` (API). Cada uma tem de ficar resolvida antes da integração de 26 nov.
+Encontradas a 22 nov ao comparar a PR #2 (treino) com a `feat/api-skeleton` (API). **Estado final: todas resolvidas** antes da integração da API na `main` (PR #8, 3 dez); o `tests/test_contract.py` verifica no CI que o modelo e a API usam as mesmas colunas e tipos.
 
 | # | Divergência | Impacto | Proposta | Quem |
 | --- | --- | --- | --- | --- |
